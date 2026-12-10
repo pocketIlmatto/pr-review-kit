@@ -145,7 +145,8 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
         if pull.get("draft") and not settings.review_drafts:
             return finish("skipped", "Draft pull request", "Drafts are not reviewed (set `review_drafts: true` to change that).")
 
-        if settings.fail_on == "never" and any(
+        # A run by hand is a request to review again, so only automatic runs skip a commit already reviewed.
+        if event_name != "workflow_dispatch" and settings.fail_on == "never" and any(
             MARKER in (r.get("body") or "") and f"sha={head_sha}" in (r.get("body") or "") for r in gh.reviews(number)
         ):
             return finish("neutral", "Already reviewed", f"Commit {head_sha[:7]} already has a {reviewer} review.")

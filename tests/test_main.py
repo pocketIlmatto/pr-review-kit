@@ -155,6 +155,13 @@ class RunTest(unittest.TestCase):
         self.assertEqual(gh.checks[1]["title"], "Already reviewed")
         self.assertFalse(os.path.exists(record))
 
+    def test_a_run_by_hand_reviews_again(self):
+        env, record = env_for(event_name="workflow_dispatch")
+        gh = FakeGitHub(reviews=[{"body": "x\n<!-- pr-review-kit sha=head1 -->"}])
+        main.run(env, gh)
+        self.assertEqual(gh.checks[1]["title"], "2 findings, worst P1")
+        self.assertTrue(os.path.exists(record))
+
     def test_clean_review_posts_only_the_check(self):
         env, _ = env_for()
         gh = FakeGitHub(settings="min_severity: P0\n")
