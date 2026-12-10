@@ -120,6 +120,10 @@ on a personal plan; it does not allow lifting its sign-in tokens into other soft
 or sharing one plan between people. This kit runs the CLI itself, on your own Mac, for your own repositories.
 Reviews share your plan's quota with your own Antigravity use.
 
+## Security
+
+Report problems privately: see [SECURITY.md](SECURITY.md).
+
 ## Development
 
 Standard library only, Python 3.9+: `python3 -m unittest discover -s tests -t .`. The tests drive a stand-in agy
