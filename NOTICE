@@ -1,0 +1,14 @@
+pr-review-kit is MIT licensed (LICENSE). It uses only the Python standard library and has no runtime dependencies.
+
+Ideas and recipes taken from other projects (no code copied):
+
+- OpenQodex, https://github.com/openqodex/openqodex, Apache-2.0. The way prkit/agy.py drives the Antigravity CLI
+  (agy acp in an empty folder, a fresh settings folder holding one read-only profile, an allowlisted environment,
+  refusing every permission request, checking each tool call) follows the Antigravity driver that OpenQodex tested
+  against agy 1.5.22, as described in its docs/internal-reviewer-drivers.md.
+- run-antigravity-cli, https://github.com/anguillanneuf/run-antigravity-cli, MIT, Copyright (c) 2026 Google LLC.
+  The severity and confidence cut-offs, the second "verifier" pass and the diff size limit.
+
+The GitHub Actions runner that mac/add-repo.sh downloads is GitHub's own (actions/runner, MIT), fetched from its
+releases and checked against the release's SHA-256. The Antigravity CLI is Google's, installed and signed in by
+the person running the reviewer under Google's terms.
