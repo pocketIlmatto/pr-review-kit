@@ -1,0 +1,38 @@
+# Copy to .github/workflows/gemini-review.yml in each repository that wants Gemini reviews.
+# It runs from the default branch (pull_request_target), so a pull request can't change what runs on the Mac, and it
+# never checks out the pull request: the review reads the change through the API as text.
+name: gemini-review
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number to review again
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: gemini-review-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    # Same-repository pull requests only (never forks), not Dependabot's, not drafts.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login != 'dependabot[bot]' &&
+       !github.event.pull_request.draft)
+    runs-on: [self-hosted, macOS, gemini]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+      checks: write
+    steps:
+      - uses: pocketIlmatto/pr-review-kit@0000000000000000000000000000000000000000 # v0.1.0
+        with:
+          pr: ${{ inputs.pr }}

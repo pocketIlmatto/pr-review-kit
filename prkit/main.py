@@ -1,0 +1,273 @@
+"""Reviews one pull request with Antigravity and posts the result: a review with inline comments and a check.
+
+Run by the kit's action on a self-hosted runner, from a `pull_request_target` workflow. It reads everything about
+the pull request through the API as data and never checks out or runs the pull request's code. The repository's
+rules (its guidelines files and settings file) are read from its default branch, never from the pull request, so a
+pull request can't loosen its own review.
+
+    python3 -m prkit.main             # in the action
+    python3 -m prkit.main --selftest  # on the Mac: is agy installed and signed in for this user?
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import signal
+import sys
+import time
+
+from . import agy, diff, prompt
+from .github import GitHub, GitHubError
+from .settings import SettingsError, load, severity_rank
+
+MARKER = "<!-- pr-review-kit"
+EXTRA_PATH = ["~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "~/.antigravity/bin"]
+
+
+class Stop(Exception):
+    """The job was cancelled (a newer push, or by hand)."""
+
+
+def find_agy(given: str = "") -> str | None:
+    if given:
+        return given if os.path.isfile(given) and os.access(given, os.X_OK) else None
+    path = os.pathsep.join([os.environ.get("PATH", "")] + [os.path.expanduser(p) for p in EXTRA_PATH])
+    return shutil.which("agy", path=path)
+
+
+def comment_body(f: prompt.Finding, reviewer: str) -> str:
+    return f"**{f.severity}: {f.title}**\n\n{f.body}\n\n<sub>{reviewer} · confidence {f.confidence}/5</sub>"
+
+
+def place(findings: list, the_diff: diff.Diff):
+    """(inline comments, findings that point outside the diff)."""
+    ok = the_diff.commentable()
+    inline, other = [], []
+    for f in findings:
+        path = f.path
+        if path not in ok and path.startswith("b/") and path[2:] in ok:
+            path = f.path = path[2:]
+        if path in ok and f.line in ok[path]:
+            inline.append(f)
+        else:
+            other.append(f)
+    return inline, other
+
+
+def review_text(summary: str, inline: list, other: list, head_sha: str, reviewer: str, model: str,
+                notes: list) -> str:
+    lines = [f"### {reviewer} review (advisory)", ""]
+    if summary:
+        lines += [summary, ""]
+    total = len(inline) + len(other)
+    counts = {}
+    for f in inline + other:
+        counts[f.severity] = counts.get(f.severity, 0) + 1
+    if total:
+        lines.append(f"{total} finding{'s' if total != 1 else ''}: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())) + ".")
+    if other:
+        lines += ["", "Findings on lines outside the diff:"]
+        for f in other:
+            where = f"`{f.path}`" + (f" line {f.line}" if f.line else "")
+            lines.append(f"- **{f.severity}: {f.title}** ({where}): {f.body}")
+    if notes:
+        lines += ["", "Not reviewed: " + "; ".join(notes) + "."]
+    lines += ["", f"<sub>{model} via Antigravity CLI on a self-hosted runner, commit {head_sha[:7]}. "
+                  "Advisory: it does not approve or block.</sub>", f"{MARKER} sha={head_sha} -->"]
+    return "\n".join(lines)
+
+
+def conclusion_for(findings: list, fail_on: str) -> str:
+    if fail_on != "never" and any(severity_rank(f.severity) <= severity_rank(fail_on) for f in findings):
+        return "failure"
+    return "neutral" if findings else "success"
+
+
+def write_summary(text: str) -> None:
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text + "\n")
+
+
+def pr_number(event: dict) -> int:
+    given = os.environ.get("PRKIT_PR", "").strip()
+    if given:
+        return int(given)
+    return int(event["pull_request"]["number"])
+
+
+def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
+    repo = env["GITHUB_REPOSITORY"]
+    event_name = env.get("GITHUB_EVENT_NAME", "")
+    if event_name not in ("pull_request_target", "workflow_dispatch"):
+        print(f"pr-review-kit runs only from pull_request_target or workflow_dispatch, not {event_name or 'nothing'}.")
+        return 1
+    with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+        event = json.load(f)
+    gh = gh or GitHub(env["GITHUB_TOKEN"], repo, env.get("GITHUB_API_URL", "https://api.github.com"))
+    number = pr_number(event)
+    check_name = env.get("PRKIT_CHECK_NAME") or "gemini-review"
+    reviewer = env.get("PRKIT_REVIEWER_NAME") or "Gemini"
+    run_url = None
+    if env.get("GITHUB_RUN_ID"):
+        run_url = f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{env['GITHUB_RUN_ID']}"
+
+    pull = gh.pull(number)
+    head_sha = pull["head"]["sha"]
+    if (pull.get("head", {}).get("repo") or {}).get("full_name") != repo:
+        print("Not reviewing a pull request from a fork.")
+        return 0
+    if pull.get("state") != "open":
+        print("The pull request is closed.")
+        return 0
+    default_branch = (event.get("repository") or {}).get("default_branch") or gh.get(f"/repos/{repo}")["default_branch"]
+
+    check_id = gh.start_check(check_name, head_sha, f"{reviewer} is reviewing", run_url)
+
+    def finish(conclusion: str, title: str, summary: str, code: int = 0) -> int:
+        gh.finish_check(check_id, conclusion, title, summary)
+        write_summary(f"## {check_name}\n\n**{title}**\n\n{summary}")
+        print(f"{conclusion}: {title}")
+        return code
+
+    try:
+        settings_file = env.get("PRKIT_SETTINGS_FILE") or ".github/gemini-review.yml"
+        try:
+            settings = load(gh.file_text(settings_file, default_branch))
+        except SettingsError as e:
+            return finish("neutral", "The review settings file has an error",
+                          f"`{settings_file}` on `{default_branch}`: {e}", 1)
+        model = env.get("PRKIT_MODEL") or settings.model or agy.DEFAULT_MODEL
+        if pull.get("draft") and not settings.review_drafts:
+            return finish("skipped", "Draft pull request", "Drafts are not reviewed (set `review_drafts: true` to change that).")
+
+        if settings.fail_on == "never" and any(
+            MARKER in (r.get("body") or "") and f"sha={head_sha}" in (r.get("body") or "") for r in gh.reviews(number)
+        ):
+            return finish("neutral", "Already reviewed", f"Commit {head_sha[:7]} already has a {reviewer} review.")
+
+        the_diff = diff.build(gh.pull_files(number), settings.skip_paths)
+        notes = []
+        if the_diff.skipped:
+            notes.append(f"{len(the_diff.skipped)} file(s) matched skip_paths")
+        if the_diff.no_patch:
+            notes.append("no text diff for " + ", ".join(f"`{p}`" for p in the_diff.no_patch[:20]))
+        if not the_diff.files:
+            return finish("success", "Nothing to review", "No text changes left after skip_paths.")
+        if the_diff.changed_lines > settings.max_diff_lines:
+            return finish("neutral", "Too large to review",
+                          f"{the_diff.changed_lines} changed lines, over max_diff_lines ({settings.max_diff_lines}).")
+
+        guidelines = {}
+        for path in settings.guidelines:
+            text = gh.file_text(path, default_branch)
+            if text is not None:
+                guidelines[path] = text
+
+        agy_bin = find_agy(env.get("PRKIT_AGY", ""))
+        if agy_bin is None:
+            return finish("neutral", "agy is not installed for the runner's user",
+                          "Install the Antigravity CLI for the user the runner runs as, then re-run.", 1)
+
+        minutes = float(env.get("PRKIT_TIMEOUT_MINUTES") or 20)
+        deadline = time.monotonic() + minutes * 60
+        factory = session_factory or (lambda: agy.Session(agy_bin, model, deadline))
+        text = prompt.review_prompt(repo, pull.get("title", ""), pull.get("body") or "", the_diff.text(), guidelines,
+                                    settings, notes)
+        with factory() as s:
+            answer = s.ask(text)
+            try:
+                summary, findings = prompt.parse_review(answer)
+            except ValueError:
+                summary, findings = prompt.parse_review(
+                    s.ask("That answer was not the JSON object asked for. Answer again with only the JSON object."))
+            floor = severity_rank(settings.min_severity)
+            findings = [f for f in findings if severity_rank(f.severity) <= floor]
+            if settings.verify and findings:
+                contexts = {}
+                for path in sorted({f.path for f in findings}):
+                    if any(cf.path == path for cf in the_diff.files):
+                        t = gh.file_text(path, head_sha)
+                        if t is not None:
+                            contexts[path] = t
+                try:
+                    findings = prompt.apply_verdicts(findings, s.ask(prompt.verify_prompt(findings, contexts)))
+                except ValueError as e:
+                    notes.append(f"the verify pass gave no usable answer ({e}), so findings are unverified")
+        findings = prompt.keep(findings, settings)
+        inline, other = place(findings, the_diff)
+        conclusion = conclusion_for(findings, settings.fail_on)
+        if findings:
+            body = review_text(summary, inline, other, head_sha, reviewer, model, notes)
+            comments = [{"path": f.path, "line": f.line, "side": "RIGHT", "body": comment_body(f, reviewer)} for f in inline]
+            try:
+                gh.post_review(number, head_sha, body, comments)
+            except GitHubError as e:
+                if e.status != 422:
+                    raise
+                # GitHub refused a comment's place: post them all in the body instead.
+                gh.post_review(number, head_sha, review_text(summary, [], inline + other, head_sha, reviewer, model, notes), [])
+            listed = "\n".join(f"- {f.severity} `{f.path}`:{f.line} {f.title}" for f in findings)
+            title = f"{len(findings)} finding{'s' if len(findings) != 1 else ''}" + (
+                f", worst {findings[0].severity}" if findings else "")
+            return finish(conclusion, title, (summary + "\n\n" if summary else "") + listed)
+        extra = ("\n\nNot reviewed: " + "; ".join(notes) + ".") if notes else ""
+        return finish(conclusion, "No problems found", (summary or "No findings at or above the repository's bar.") + extra)
+    except agy.AgyError as e:
+        titles = {
+            "signed-out": "Antigravity is not signed in on the runner",
+            "quota": "The Gemini plan's usage limit was reached",
+            "model": "The model is not available to this login",
+            "timeout": "The review ran out of time",
+            "breach": "The reviewer stepped outside its sandbox and was stopped",
+        }
+        code = 1 if e.kind in ("signed-out", "start", "breach", "model") else 0
+        return finish("neutral", titles.get(e.kind, "The reviewer failed"), str(e), code)
+    except Stop:
+        gh.finish_check(check_id, "cancelled", "Cancelled", "A newer push or a person cancelled this review.")
+        return 1
+    except Exception as e:  # the check must not stay in progress
+        finish("neutral", "The review failed", f"{type(e).__name__}: {str(e)[:500]}")
+        raise
+
+
+def selftest(agy_path: str, model: str) -> int:
+    agy_bin = find_agy(agy_path)
+    if agy_bin is None:
+        print("agy was not found on PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin.")
+        return 1
+    print(f"agy: {agy_bin}")
+    try:
+        with agy.Session(agy_bin, model or agy.DEFAULT_MODEL, time.monotonic() + 300) as s:
+            answer = s.ask('Answer with only this JSON object: {"ok": true}', 240)
+    except agy.AgyError as e:
+        print(f"FAILED ({e.kind}): {e}")
+        return 1
+    ok = prompt.extract_json(answer) == {"ok": True}
+    print("OK: agy answered and is signed in." if ok else f"agy answered, but not as asked: {answer[:200]!r}")
+    return 0 if ok else 1
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="prkit")
+    ap.add_argument("--selftest", action="store_true", help="check that agy runs and is signed in, then exit")
+    ap.add_argument("--agy", default=os.environ.get("PRKIT_AGY", ""))
+    ap.add_argument("--model", default=os.environ.get("PRKIT_MODEL", ""))
+    args = ap.parse_args(argv)
+    if args.selftest:
+        return selftest(args.agy, args.model)
+
+    def stop(*_):
+        raise Stop()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    return run(dict(os.environ))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
