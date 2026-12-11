@@ -227,6 +227,7 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
             "breach": "The reviewer stepped outside its sandbox and was stopped",
         }
         code = 1 if e.kind in ("signed-out", "start", "breach", "model") else 0
+        explain(e)
         return finish("neutral", titles.get(e.kind, "The reviewer failed"), str(e), code)
     except Stop:
         gh.finish_check(check_id, "cancelled", "Cancelled", "A newer push or a person cancelled this review.")
@@ -234,6 +235,18 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
     except Exception as e:  # the check must not stay in progress
         finish("neutral", "The review failed", f"{type(e).__name__}: {str(e)[:500]}")
         raise
+
+
+def explain(e: "agy.AgyError") -> None:
+    """For sign-in and start failures, say in the job log what agy said and what kind of session it ran in."""
+    if e.kind not in ("signed-out", "exited"):
+        return
+    kind = agy.session_kind()
+    if kind:
+        print(f"macOS session: {kind}" + ("" if kind == "Aqua" else
+              " (not a logged-in desktop: agy may not reach the login keychain)"), file=sys.stderr)
+    if e.detail:
+        print(e.detail, file=sys.stderr)
 
 
 def selftest(agy_path: str, model: str) -> int:
@@ -247,6 +260,7 @@ def selftest(agy_path: str, model: str) -> int:
             answer = s.ask('Answer with only this JSON object: {"ok": true}', 240)
     except agy.AgyError as e:
         print(f"FAILED ({e.kind}): {e}")
+        explain(e)
         return 1
     ok = prompt.extract_json(answer) == {"ok": True}
     print("OK: agy answered and is signed in." if ok else f"agy answered, but not as asked: {answer[:200]!r}")

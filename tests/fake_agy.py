@@ -68,6 +68,11 @@ while True:
         send({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1}})
     elif method == "session/new":
         if mode == "signed_out":
+            sys.stderr.write("keychain: no item found\nrefresh token=1//made-up-refresh-value\n")
+            sys.stderr.flush()
+            if "--log-file" in sys.argv:
+                with open(sys.argv[sys.argv.index("--log-file") + 1], "a") as log:
+                    log.write("auth: credentials not found Bearer abcdef\n")
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "Authentication required"}})
             continue
         models = ["gemini-4-neon-high", "gemini-4-flash"]
