@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import queue
 import re
 import secrets
@@ -78,7 +79,17 @@ def profile_text(name: str) -> str:
 
 def build_env(agy_bin: str, home: str, base: dict | None = None) -> dict:
     base = os.environ if base is None else base
-    env = {k: base[k] for k in ("HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "TERM") if k in base}
+    env = {k: base[k] for k in ("HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "TERM") if base.get(k)}
+    # A runner started by launchd may lack USER and LOGNAME, and agy may then not find its sign-in: take them, and
+    # HOME, from the account itself.
+    try:
+        account = pwd.getpwuid(os.getuid())
+    except KeyError:
+        account = None
+    if account is not None:
+        env.setdefault("USER", account.pw_name)
+        env.setdefault("LOGNAME", account.pw_name)
+        env.setdefault("HOME", account.pw_dir)
     if os.path.isabs(base.get("SHELL", "")):
         env["SHELL"] = base["SHELL"]
     env["PATH"] = ":".join([os.path.dirname(agy_bin), "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
