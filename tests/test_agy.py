@@ -32,6 +32,15 @@ class AgySessionTest(unittest.TestCase):
         self.assertEqual(seen["model"], agy.DEFAULT_MODEL)
         self.assertFalse(os.path.exists(base), "the session's folder is removed")
 
+    def test_user_and_home_are_filled_in_when_launchd_leaves_them_out(self):
+        import pwd
+        me = pwd.getpwuid(os.getuid())
+        env = agy.build_env("/opt/agy/bin/agy", "/tmp/h", base={"PATH": "/x", "GITHUB_TOKEN": "t"})
+        self.assertEqual((env["USER"], env["LOGNAME"], env["HOME"]), (me.pw_name, me.pw_name, me.pw_dir))
+        self.assertNotIn("GITHUB_TOKEN", env)
+        env = agy.build_env("/opt/agy/bin/agy", "/tmp/h", base={"USER": "someone", "HOME": "/h"})
+        self.assertEqual((env["USER"], env["HOME"]), ("someone", "/h"))
+
     def test_signed_out(self):
         s, _ = session("signed_out")
         with self.assertRaises(agy.AgyError) as e:
