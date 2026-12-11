@@ -105,7 +105,7 @@ The check says what happened, in its title:
 
 | Check title | What to do |
 |---|---|
-| Antigravity is not signed in on the runner | Log in as `reviewer`, run `agy`, sign in, re-run the job. The job log shows agy's own error output and log (secrets taken out) and the macOS session the runner is in: a session other than `Aqua` means `reviewer` isn't logged in at the desktop, so agy may not reach its login keychain |
+| Antigravity is not signed in on the runner | Log in as `reviewer`, run `agy`, sign in, re-run the job. The job log shows agy's own error output and log (secrets taken out) and the macOS session the runner is in: a session other than `Aqua` means `reviewer` isn't logged in at the desktop, so agy may not reach its login keychain. `mac/doctor.sh` also flags a runner whose service starts it in a new security session (`SessionCreate`), which can't reach the keychain either; `mac/add-repo.sh` removes that setting |
 | The Gemini plan's usage limit was reached | Wait for the quota window; re-run later |
 | The model is not available to this login | Set `model` in `.github/gemini-review.yml` to one your plan has |
 | agy is not installed for the runner's user | Install it as `reviewer`, or set the action's `agy-path` |
