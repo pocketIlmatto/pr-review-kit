@@ -187,3 +187,43 @@ class SelftestTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModelAndSizeTest(unittest.TestCase):
+    def test_the_check_names_the_model(self):
+        env, _ = env_for()
+        gh = FakeGitHub()
+        main.run(env, gh)
+        self.assertIn("Model: `gemini-4-neon-high`", gh.checks[1]["summary"])
+
+    def test_the_runner_default_model_is_used_unless_the_repository_names_one(self):
+        env, record = env_for()
+        env["PRKIT_DEFAULT_MODEL"] = "gemini-4-flash"
+        gh = FakeGitHub()
+        main.run(env, gh)
+        self.assertEqual(recorded(record)["model"], "gemini-4-flash")
+        self.assertIn("Model: `gemini-4-flash`", gh.checks[1]["summary"])
+        env, record = env_for()
+        env["PRKIT_DEFAULT_MODEL"] = "gemini-4-flash"
+        main.run(env, FakeGitHub(settings="model: gemini-4-neon-high\n"))
+        self.assertEqual(recorded(record)["model"], "gemini-4-neon-high")
+
+    def test_a_small_change_is_skipped(self):
+        env, record = env_for()
+        gh = FakeGitHub(settings="min_diff_lines: 50\n")
+        self.assertEqual(main.run(env, gh), 0)
+        self.assertEqual((gh.checks[1]["conclusion"], gh.checks[1]["title"]), ("skipped", "Small change: not reviewed"))
+        self.assertEqual(gh.posted, [])
+        self.assertFalse(os.path.exists(record) and os.path.getsize(record), "agy is never started for a small change")
+
+    def test_a_small_change_to_an_always_review_path_is_reviewed(self):
+        env, _ = env_for()
+        gh = FakeGitHub(settings="min_diff_lines: 50\nalways_review_paths:\n  - src/**\n")
+        main.run(env, gh)
+        self.assertEqual(gh.checks[1]["title"], "2 findings, worst P1")
+
+    def test_a_run_by_hand_reviews_a_small_change(self):
+        env, _ = env_for(event_name="workflow_dispatch")
+        gh = FakeGitHub(settings="min_diff_lines: 50\n")
+        main.run(env, gh)
+        self.assertEqual(gh.checks[1]["title"], "2 findings, worst P1")

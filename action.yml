@@ -9,7 +9,7 @@ inputs:
     description: The repository's review settings, read from its default branch.
     default: .github/gemini-review.yml
   model:
-    description: Antigravity model id. Empty uses the settings file's model, else the kit's default.
+    description: Antigravity model id. Empty uses the settings file's model, else the runner's pick, else the kit's default.
     default: ""
   agy-path:
     description: Full path to agy. Empty looks on PATH, ~/.local/bin, /opt/homebrew/bin and /usr/local/bin.

@@ -193,9 +193,11 @@ def classify(text: str) -> str | None:
 class Session:
     """with Session(agy_bin, model) as s: answer = s.ask(prompt, seconds)"""
 
-    def __init__(self, agy_bin: str, model: str = "", deadline: float | None = None, popen=subprocess.Popen):
+    def __init__(self, agy_bin: str, model: str | None = "", deadline: float | None = None, popen=subprocess.Popen):
+        """model None only lists the login's models (self.offered) and picks none."""
         self.agy_bin = agy_bin
-        self.model = model or DEFAULT_MODEL
+        self.model = model if model is None else (model or DEFAULT_MODEL)
+        self.offered: list = []
         self.deadline = deadline or (time.monotonic() + 20 * 60)
         self._popen = popen
         self.proc = None
@@ -437,8 +439,13 @@ class Session:
         models = made.get("models")
         if isinstance(models, dict) and isinstance(models.get("availableModels"), list):
             offered = [m.get("modelId") for m in models["availableModels"] if isinstance(m, dict)]
+            self.offered = [m for m in offered if isinstance(m, str)]
+            if self.model is None:
+                return
             if self.model not in offered:
                 self._fail("model", f"this Antigravity login has no model {self.model} (it offers: {', '.join(map(str, offered))})")
+        if self.model is None:
+            return
         try:
             self._request("session/set_model", {"sessionId": self.session_id, "modelId": self.model}, until)
         except _RpcError as e:

@@ -62,6 +62,13 @@ class AgySessionTest(unittest.TestCase):
         self.assertEqual(agy.redact("k " + "A" * 40), "k [redacted]")
         self.assertEqual(agy.redact("no item found in keychain"), "no item found in keychain")
 
+    def test_listing_models_picks_none(self):
+        s, record = session("selftest")
+        s.model = None
+        with s:
+            self.assertEqual(s.offered, ["gemini-4-neon-high", "gemini-4-flash"])
+        self.assertNotIn("model", recorded(record))
+
     def test_a_model_the_login_lacks(self):
         s, _ = session("selftest", model="gemini-9")
         with self.assertRaises(agy.AgyError) as e:

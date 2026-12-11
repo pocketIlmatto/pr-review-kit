@@ -27,7 +27,14 @@ skip_paths:
 # Pull requests larger than this many changed lines (after skip_paths) are not reviewed. Default 3000.
 max_diff_lines: 3000
 
-# The Antigravity model id; leave out for the kit's default.
+# Pull requests smaller than this many changed lines (after skip_paths) are skipped, unless they touch
+# always_review_paths. Default 0: review every pull request. A run by hand always reviews.
+min_diff_lines: 0
+# always_review_paths:
+#   - .github/**
+
+# The Antigravity model id; leave out to use the model picked when the runner was set up (mac/set-model.sh),
+# else the kit's default, gemini-4-neon-high.
 # model: gemini-4-neon-high
 
 # never: the gemini-review check is advisory and never fails (default). P0, P1 or P2: it fails on a finding that bad.

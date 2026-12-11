@@ -128,7 +128,11 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
 
     check_id = gh.start_check(check_name, head_sha, f"{reviewer} is reviewing", run_url)
 
+    used = {"model": ""}
+
     def finish(conclusion: str, title: str, summary: str, code: int = 0) -> int:
+        if used["model"]:
+            summary += f"\n\nModel: `{used['model']}` (Antigravity CLI)."
         gh.finish_check(check_id, conclusion, title, summary)
         write_summary(f"## {check_name}\n\n**{title}**\n\n{summary}")
         print(f"{conclusion}: {title}")
@@ -141,7 +145,7 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
         except SettingsError as e:
             return finish("neutral", "The review settings file has an error",
                           f"`{settings_file}` on `{default_branch}`: {e}", 1)
-        model = env.get("PRKIT_MODEL") or settings.model or agy.DEFAULT_MODEL
+        model = choose_model(env, settings)
         if pull.get("draft") and not settings.review_drafts:
             return finish("skipped", "Draft pull request", "Drafts are not reviewed (set `review_drafts: true` to change that).")
 
@@ -159,6 +163,12 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
             notes.append("no text diff for " + ", ".join(f"`{p}`" for p in the_diff.no_patch[:20]))
         if not the_diff.files:
             return finish("success", "Nothing to review", "No text changes left after skip_paths.")
+        if event_name != "workflow_dispatch" and the_diff.changed_lines < settings.min_diff_lines:
+            touched = [f.path for f in the_diff.files if diff.matches(f.path, settings.always_review_paths)]
+            if not touched:
+                return finish("skipped", "Small change: not reviewed",
+                              f"{the_diff.changed_lines} changed lines, under min_diff_lines ({settings.min_diff_lines}), "
+                              "and no file in always_review_paths. Run the workflow by hand to review it anyway.")
         if the_diff.changed_lines > settings.max_diff_lines:
             return finish("neutral", "Too large to review",
                           f"{the_diff.changed_lines} changed lines, over max_diff_lines ({settings.max_diff_lines}).")
@@ -174,6 +184,7 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
             return finish("neutral", "agy is not installed for the runner's user",
                           "Install the Antigravity CLI for the user the runner runs as, then re-run.", 1)
 
+        used["model"] = model
         minutes = float(env.get("PRKIT_TIMEOUT_MINUTES") or 20)
         deadline = time.monotonic() + minutes * 60
         factory = session_factory or (lambda: agy.Session(agy_bin, model, deadline))
@@ -249,12 +260,40 @@ def explain(e: "agy.AgyError") -> None:
         print(e.detail, file=sys.stderr)
 
 
+def choose_model(env: dict, settings) -> str:
+    """The caller's model input, else the repository's settings, else the runner's (set when it was installed),
+    else the kit's default."""
+    return (env.get("PRKIT_MODEL") or settings.model or env.get("PRKIT_DEFAULT_MODEL") or agy.DEFAULT_MODEL).strip()
+
+
+def list_models(agy_path: str) -> int:
+    """Prints the model ids this Antigravity login offers, one per line, the kit's default first. Sends no prompt."""
+    agy_bin = find_agy(agy_path)
+    if agy_bin is None:
+        print("agy was not found on PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin.", file=sys.stderr)
+        return 1
+    try:
+        with agy.Session(agy_bin, None, time.monotonic() + 120) as s:
+            offered = list(s.offered)
+    except agy.AgyError as e:
+        print(f"FAILED ({e.kind}): {e}", file=sys.stderr)
+        explain(e)
+        return 1
+    if agy.DEFAULT_MODEL in offered:
+        offered.remove(agy.DEFAULT_MODEL)
+        offered.insert(0, agy.DEFAULT_MODEL)
+    for m in offered:
+        print(m)
+    return 0 if offered else 1
+
+
 def selftest(agy_path: str, model: str) -> int:
     agy_bin = find_agy(agy_path)
     if agy_bin is None:
         print("agy was not found on PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin.")
         return 1
     print(f"agy: {agy_bin}")
+    print(f"model: {model or agy.DEFAULT_MODEL}")
     try:
         with agy.Session(agy_bin, model or agy.DEFAULT_MODEL, time.monotonic() + 300) as s:
             answer = s.ask('Answer with only this JSON object: {"ok": true}', 240)
@@ -270,11 +309,14 @@ def selftest(agy_path: str, model: str) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="prkit")
     ap.add_argument("--selftest", action="store_true", help="check that agy runs and is signed in, then exit")
+    ap.add_argument("--list-models", action="store_true", help="print the models this login offers, then exit")
     ap.add_argument("--agy", default=os.environ.get("PRKIT_AGY", ""))
     ap.add_argument("--model", default=os.environ.get("PRKIT_MODEL", ""))
     args = ap.parse_args(argv)
+    if args.list_models:
+        return list_models(args.agy)
     if args.selftest:
-        return selftest(args.agy, args.model)
+        return selftest(args.agy, args.model or os.environ.get("PRKIT_DEFAULT_MODEL", ""))
 
     def stop(*_):
         raise Stop()
