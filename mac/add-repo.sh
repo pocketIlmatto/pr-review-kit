@@ -99,6 +99,12 @@ echo "ACTIONS_RUNNER_HOOK_JOB_STARTED=$HOOK" >> .env.new
 mv .env.new .env
 
 ./svc.sh install
+# GitHub's service file starts the runner in a new security session (SessionCreate), which can't reach this user's
+# login keychain, where agy keeps its sign-in: every review would then say "not signed in". Take it out.
+PLIST="$(cat .service 2>/dev/null || true)"
+if [ -f "$PLIST" ]; then
+  /usr/libexec/PlistBuddy -c "Delete :SessionCreate" "$PLIST" 2>/dev/null || true
+fi
 ./svc.sh start
 echo
 echo "Done: runner for $REPO with labels self-hosted, macOS, $LABEL, running as $(id -un)."

@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -116,9 +118,14 @@ class RunTest(unittest.TestCase):
     def test_signed_out_is_reported_on_the_check_and_fails_the_job(self):
         env, _ = env_for("signed_out")
         gh = FakeGitHub()
-        self.assertEqual(main.run(env, gh), 1)
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log):
+            self.assertEqual(main.run(env, gh), 1)
         self.assertEqual(gh.checks[1]["title"], "Antigravity is not signed in on the runner")
         self.assertEqual(gh.posted, [])
+        self.assertIn("keychain: no item found", log.getvalue(), "the job log says what agy said")
+        self.assertNotIn("made-up-refresh-value", log.getvalue())
+        self.assertNotIn("keychain", json.dumps(gh.checks), "agy's own output stays off the check")
 
     def test_forks_are_never_reviewed(self):
         env, _ = env_for()

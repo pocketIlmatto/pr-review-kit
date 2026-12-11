@@ -43,9 +43,41 @@ MODEL = re.compile(r"model\b[^.\n]{0,60}\b(not found|unavailable|not available|n
 class AgyError(RuntimeError):
     """kind: signed-out, quota, model, timeout, breach, exited, start, protocol."""
 
-    def __init__(self, kind: str, message: str):
+    def __init__(self, kind: str, message: str, detail: str = ""):
         super().__init__(message)
         self.kind = kind
+        self.detail = detail
+
+
+# Once a line names a credential (a header, a key=value pair, a Bearer or Basic value), the rest of that line never
+# reaches a log; nor do OAuth access and refresh tokens or long runs of token characters anywhere else.
+SECRETISH = re.compile(r"(?i)\b(authorization|cookie|set-cookie|token|secret|password|passwd|api[_-]?key|credentials?)"
+                       r"([\"']?\s*[:=])[^\n]*"
+                       r"|\b(bearer|basic)(\s+)[^\n]*|ya29\.[\w.-]+|1//[\w-]+|[A-Za-z0-9_\-+/=.]{32,}")
+
+
+def redact(text: str) -> str:
+    def hide(m):
+        if m.group(1):
+            return m.group(1) + m.group(2) + " [redacted]"
+        if m.group(3):
+            return m.group(3) + " [redacted]"
+        return "[redacted]"
+
+    return SECRETISH.sub(hide, text)
+
+
+def session_kind() -> str:
+    """On macOS, launchd's name for this process's session: Aqua (a logged-in desktop), Background or System."""
+    tool = "/bin/launchctl"
+    if not os.path.exists(tool):
+        return ""
+    try:
+        out = subprocess.run([tool, "managername"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             timeout=5, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.decode("utf-8", "replace").strip()[:40]
 
 
 class _RpcError(Exception):
@@ -268,9 +300,28 @@ class Session:
         except (OSError, ValueError):
             pass
 
-    def _fail(self, kind: str, message: str):
+    def _fail(self, kind: str, message: str, detail: str = ""):
         self.kill()
-        raise AgyError(kind, message)
+        raise AgyError(kind, message, detail)
+
+    def detail(self, lines: int = 40) -> str:
+        """What agy wrote to its error output and its log, last lines only, with anything like a secret taken out."""
+        time.sleep(0.2)  # let the error reader catch up
+        parts = []
+        if self._stderr.strip():
+            parts.append("agy's error output:\n" + "\n".join(self._stderr.strip().splitlines()[-lines:]))
+        log = os.path.join(self.base, "agy.log") if self.base else ""
+        if log and os.path.isfile(log):
+            try:
+                with open(log, "rb") as f:
+                    f.seek(0, os.SEEK_END)
+                    f.seek(max(0, f.tell() - 16384))
+                    tail = f.read().decode("utf-8", "replace")
+            except OSError:
+                tail = ""
+            if tail.strip():
+                parts.append("agy's log:\n" + "\n".join(tail.strip().splitlines()[-lines:]))
+        return redact("\n\n".join(parts))
 
     def _gone(self):
         try:
@@ -282,7 +333,7 @@ class Session:
             self._fail("quota", "the Gemini plan's usage limit was reached")
         if kind == "model":
             self._fail("model", f"this Antigravity login has no model {self.model}")
-        self._fail("exited", f"agy exited ({self.proc.returncode}) before it answered")
+        self._fail("exited", f"agy exited ({self.proc.returncode}) before it answered", self.detail())
 
     def _request(self, method: str, params: dict, until: float):
         self._next += 1
@@ -377,7 +428,8 @@ class Session:
             made = self._request("session/new", {"cwd": self.work, "mcpServers": []}, until)
         except _RpcError as e:
             if e.code == -32000 and re.fullmatch(r"authentication required\.?", str(e).strip(), re.I):
-                self._fail("signed-out", "Antigravity is not signed in for this user: run agy once and sign in")
+                self._fail("signed-out", "Antigravity is not signed in for this user: run agy once and sign in",
+                           self.detail())
             self._fail(classify(str(e)) or "protocol", f"agy refused to start a session: {str(e)[:200]}")
         if not isinstance(made, dict) or not isinstance(made.get("sessionId"), str):
             self._fail("protocol", "agy gave no session")

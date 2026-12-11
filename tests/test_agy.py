@@ -46,6 +46,21 @@ class AgySessionTest(unittest.TestCase):
         with self.assertRaises(agy.AgyError) as e:
             s.__enter__()
         self.assertEqual(e.exception.kind, "signed-out")
+        detail = e.exception.detail
+        self.assertIn("keychain: no item found", detail)
+        self.assertIn("auth: credentials not found", detail)
+        self.assertNotIn("made-up-refresh-value", detail)
+        self.assertNotIn("abcdef", detail)
+
+    def test_redact(self):
+        self.assertEqual(agy.redact("x Authorization: Bearer abc y"), "x Authorization: [redacted]")
+        self.assertEqual(agy.redact("Authorization: Basic dXNlcjpwYXNz"), "Authorization: [redacted]")
+        self.assertEqual(agy.redact('{"password": "two words"}'), '{"password": [redacted]')
+        self.assertEqual(agy.redact("Cookie: a=1; b=2\nnext"), "Cookie: [redacted]\nnext")
+        self.assertEqual(agy.redact("sent bearer abc def"), "sent bearer [redacted]")
+        self.assertEqual(agy.redact("got ya29.a0Made-Up_value ok"), "got [redacted] ok")
+        self.assertEqual(agy.redact("k " + "A" * 40), "k [redacted]")
+        self.assertEqual(agy.redact("no item found in keychain"), "no item found in keychain")
 
     def test_a_model_the_login_lacks(self):
         s, _ = session("selftest", model="gemini-9")

@@ -29,6 +29,11 @@ for d in "${runners[@]}"; do
     guard="NO GUARD"; ok=1
   fi
   (cd "$d" && ./svc.sh status 2>/dev/null | grep -qi "started") && state="running" || { state="NOT RUNNING"; ok=1; }
-  echo "Runner $name: $state, $guard"
+  keychain="keychain ok"
+  plist="$(cat "$d/.service" 2>/dev/null || true)"
+  if [ -f "$plist" ] && [ "$(/usr/libexec/PlistBuddy -c "Print :SessionCreate" "$plist" 2>/dev/null)" = "true" ]; then
+    keychain="NEW SESSION: agy can't reach its sign-in; run mac/add-repo.sh again or remove SessionCreate"; ok=1
+  fi
+  echo "Runner $name: $state, $guard, $keychain"
 done
 exit $ok
