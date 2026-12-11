@@ -15,6 +15,9 @@ else
 fi
 
 python3 -I "$KIT/review.py" --selftest "$@" || ok=1
+if models="$(python3 -I "$KIT/review.py" --list-models 2>/dev/null)"; then
+  echo "Models this login offers: $(echo $models)"
+fi
 
 shopt -s nullglob
 runners=()
@@ -34,6 +37,7 @@ for d in "${runners[@]}"; do
   if [ -f "$plist" ] && [ "$(/usr/libexec/PlistBuddy -c "Print :SessionCreate" "$plist" 2>/dev/null)" = "true" ]; then
     keychain="NEW SESSION: agy can't reach its sign-in; run mac/add-repo.sh again or remove SessionCreate"; ok=1
   fi
-  echo "Runner $name: $state, $guard, $keychain"
+  model="$(sed -n 's/^PRKIT_DEFAULT_MODEL=//p' "$d/.env" 2>/dev/null)"
+  echo "Runner $name: $state, $guard, $keychain, model ${model:-gemini-4-neon-high (default)}"
 done
 exit $ok

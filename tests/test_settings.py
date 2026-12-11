@@ -33,6 +33,13 @@ review_drafts: yes
         self.assertEqual((s.max_diff_lines, s.model, s.fail_on, s.review_drafts), (500, "gemini-4-flash", "P0", True))
         self.assertEqual(s.instructions, "Flag any hand edit to src/consts.rs as P1.\n\nIgnore generated files.")
 
+    def test_size_floor_and_always_review_paths(self):
+        s = load("min_diff_lines: 40\nalways_review_paths:\n  - .github/**\n  - worker/\n")
+        self.assertEqual((s.min_diff_lines, s.always_review_paths), (40, [".github/**", "worker/"]))
+        self.assertEqual(load(None).min_diff_lines, 0)
+        with self.assertRaises(SettingsError):
+            load("min_diff_lines: -1\n")
+
     def test_a_single_guideline_may_be_text(self):
         self.assertEqual(load("guidelines: CLAUDE.md").guidelines, ["CLAUDE.md"])
 

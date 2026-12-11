@@ -50,11 +50,14 @@ never from the pull request, so a pull request can't loosen the review it gets.
 | `verify` | `true` | A second pass re-checks each finding against the whole file and drops false alarms |
 | `skip_paths` | none | Globs of changed files to leave out (`docs/**`, `*.lock`) |
 | `max_diff_lines` | `3000` | Larger pull requests are not reviewed |
-| `model` | `gemini-4-neon-high` | Antigravity model id |
+| `min_diff_lines` | `0` | Smaller pull requests are skipped (the check says so); `0` reviews every one. A run by hand always reviews |
+| `always_review_paths` | none | Globs of changed files that get a review however small the change (`.github/**`) |
+| `model` | the runner's pick, else `gemini-4-neon-high` | Antigravity model id; leave it out to use the model picked when the runner was set up |
 | `fail_on` | `never` | `P0`, `P1` or `P2` turns the check red on a finding that bad |
 | `review_drafts` | `false` | Review draft pull requests too |
 
-The file is simple YAML (keys, values, lists, `|` blocks). A mistake in it shows on the check, by name.
+The file is simple YAML (keys, values, lists, `|` blocks). A mistake in it shows on the check, by name. The check
+always names the model that reviewed.
 
 ## The Mac, one time
 
@@ -74,7 +77,8 @@ You need: an Apple silicon or Intel Mac, `python3` 3.9 or newer (Apple's Command
    the repository's Settings > Actions > Runners > New self-hosted runner shows one (it lasts an hour), or run
    `gh api -X POST repos/OWNER/REPO/actions/runners/registration-token --jq .token` in **your own** account.
    It downloads GitHub's runner, checks its SHA-256, registers it with the label `gemini`, installs the job guard
-   (below) and starts it as a launchd service.
+   (below), lists the models your login offers and asks which to review with (Enter keeps `gemini-4-neon-high`),
+   and starts it as a launchd service. Change the model later with `~/pr-review-kit/mac/set-model.sh OWNER/REPO`.
 7. **Switch back** to your own account and leave `reviewer` logged in. The runners run while it is logged in; after
    a restart, log in to `reviewer` once again.
 

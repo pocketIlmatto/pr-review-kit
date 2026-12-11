@@ -18,8 +18,9 @@ class ExamplesTest(unittest.TestCase):
     def test_settings_example_parses_to_the_defaults_it_documents(self):
         s = load(read("examples", "settings.yml"))
         d = Settings()
-        self.assertEqual((s.min_severity, s.min_confidence, s.verify, s.max_diff_lines, s.fail_on, s.review_drafts),
-                         (d.min_severity, d.min_confidence, d.verify, d.max_diff_lines, d.fail_on, d.review_drafts))
+        self.assertEqual((s.min_severity, s.min_confidence, s.verify, s.max_diff_lines, s.min_diff_lines, s.fail_on, s.review_drafts),
+                         (d.min_severity, d.min_confidence, d.verify, d.max_diff_lines, d.min_diff_lines, d.fail_on,
+                          d.review_drafts))
         self.assertEqual(s.guidelines, d.guidelines)
 
     def test_caller_runs_from_main_and_never_from_the_pull_request(self):

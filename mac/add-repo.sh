@@ -1,25 +1,27 @@
 #!/bin/bash
 # Installs a self-hosted GitHub Actions runner for ONE repository, for the review workflow only.
 #
-#   mac/add-repo.sh OWNER/REPO [--workflow gemini-review.yml] [--branch main] [--label gemini]
+#   mac/add-repo.sh OWNER/REPO [--workflow gemini-review.yml] [--branch main] [--label gemini] [--model MODEL]
 #
 # Run it as the reviewer user (not your own account), from a copy of this kit. GitHub gives personal accounts only
 # per-repository runners, so each repository gets its own runner in ~/actions-runners/OWNER-REPO; they idle at
 # about 50 MB each. It asks for a registration token: on github.com open the repository's Settings > Actions >
 # Runners > New self-hosted runner and copy the token from the "Configure" step (it lasts an hour), or run
 #   gh api -X POST repos/OWNER/REPO/actions/runners/registration-token --jq .token
-# in your own account. The token is used once and not kept.
+# in your own account. The token is used once and not kept. Without --model it lists the models your login offers
+# and asks which to review with (Enter keeps gemini-4-neon-high); mac/set-model.sh changes it later.
 set -euo pipefail
 
-usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -ge 1 ] || usage
 REPO="$1"; shift
-WORKFLOW="gemini-review.yml"; BRANCH="main"; LABEL="gemini"
+WORKFLOW="gemini-review.yml"; BRANCH="main"; LABEL="gemini"; MODEL=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --workflow) WORKFLOW="$2"; shift 2 ;;
     --branch) BRANCH="$2"; shift 2 ;;
     --label) LABEL="$2"; shift 2 ;;
+    --model) MODEL="$2"; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -97,6 +99,7 @@ chmod 500 "$HOOK"
 grep -v '^ACTIONS_RUNNER_HOOK_JOB_STARTED=' .env 2>/dev/null > .env.new || true
 echo "ACTIONS_RUNNER_HOOK_JOB_STARTED=$HOOK" >> .env.new
 mv .env.new .env
+"$KIT/mac/set-model.sh" "$REPO" "$MODEL" --no-restart
 
 ./svc.sh install
 # GitHub's service file starts the runner in a new security session (SessionCreate), which can't reach this user's

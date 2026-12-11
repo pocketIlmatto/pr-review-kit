@@ -29,6 +29,11 @@ class Settings:
     skip_paths: list = field(default_factory=list)
     # A pull request with more changed lines than this (after skip_paths) is not reviewed.
     max_diff_lines: int = 3000
+    # A pull request with fewer changed lines than this (after skip_paths) is not reviewed, unless it touches
+    # always_review_paths. 0 reviews every pull request.
+    min_diff_lines: int = 0
+    # Changed files matching any of these globs get a review however small the change.
+    always_review_paths: list = field(default_factory=list)
     # The Antigravity model id; empty means the kit's default.
     model: str = ""
     # "never": the check is advisory and never fails. "P0" or "P1": the check fails on a finding that bad.
@@ -141,6 +146,8 @@ def from_dict(data: dict) -> Settings:
         s.guidelines = _as_list(data["guidelines"], "guidelines")
     if "skip_paths" in data:
         s.skip_paths = _as_list(data["skip_paths"], "skip_paths")
+    if "always_review_paths" in data:
+        s.always_review_paths = _as_list(data["always_review_paths"], "always_review_paths")
     if data.get("instructions") is not None:
         s.instructions = str(data["instructions"])
     if data.get("model") is not None:
@@ -156,7 +163,7 @@ def from_dict(data: dict) -> Settings:
         if v not in ("never", "P0", "P1", "P2"):
             raise SettingsError("fail_on: never, P0, P1 or P2")
         s.fail_on = v
-    for key, lo, hi in (("min_confidence", 1, 5), ("max_diff_lines", 1, 200000)):
+    for key, lo, hi in (("min_confidence", 1, 5), ("max_diff_lines", 1, 200000), ("min_diff_lines", 0, 200000)):
         if key in data:
             v = data[key]
             if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
