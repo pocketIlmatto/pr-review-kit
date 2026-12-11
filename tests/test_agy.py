@@ -53,7 +53,11 @@ class AgySessionTest(unittest.TestCase):
         self.assertNotIn("abcdef", detail)
 
     def test_redact(self):
-        self.assertEqual(agy.redact("x Authorization: Bearer abc y"), "x Authorization: [redacted] y")
+        self.assertEqual(agy.redact("x Authorization: Bearer abc y"), "x Authorization: [redacted]")
+        self.assertEqual(agy.redact("Authorization: Basic dXNlcjpwYXNz"), "Authorization: [redacted]")
+        self.assertEqual(agy.redact('{"password": "two words"}'), '{"password": [redacted]')
+        self.assertEqual(agy.redact("Cookie: a=1; b=2\nnext"), "Cookie: [redacted]\nnext")
+        self.assertEqual(agy.redact("sent bearer abc def"), "sent bearer [redacted]")
         self.assertEqual(agy.redact("got ya29.a0Made-Up_value ok"), "got [redacted] ok")
         self.assertEqual(agy.redact("k " + "A" * 40), "k [redacted]")
         self.assertEqual(agy.redact("no item found in keychain"), "no item found in keychain")

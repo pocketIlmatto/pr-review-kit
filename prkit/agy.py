@@ -49,16 +49,19 @@ class AgyError(RuntimeError):
         self.detail = detail
 
 
-# Long runs of token characters, OAuth access and refresh tokens, and Authorization values never reach a log.
-SECRETISH = re.compile(r"(?i)(authorization|token|secret|password|cookie)([\"']?\s*[:=]\s*)(?:bearer\s+)?\S+"
-                       r"|(bearer)(\s+)\S+|ya29\.[\w.-]+|1//[\w-]+|[A-Za-z0-9_\-+/=.]{32,}")
+# Once a line names a credential (a header, a key=value pair, a Bearer or Basic value), the rest of that line never
+# reaches a log; nor do OAuth access and refresh tokens or long runs of token characters anywhere else.
+SECRETISH = re.compile(r"(?i)\b(authorization|cookie|set-cookie|token|secret|password|passwd|api[_-]?key|credentials?)"
+                       r"([\"']?\s*[:=])[^\n]*"
+                       r"|\b(bearer|basic)(\s+)[^\n]*|ya29\.[\w.-]+|1//[\w-]+|[A-Za-z0-9_\-+/=.]{32,}")
 
 
 def redact(text: str) -> str:
     def hide(m):
-        for name, gap in ((1, 2), (3, 4)):
-            if m.group(name):
-                return m.group(name) + m.group(gap) + "[redacted]"
+        if m.group(1):
+            return m.group(1) + m.group(2) + " [redacted]"
+        if m.group(3):
+            return m.group(3) + " [redacted]"
         return "[redacted]"
 
     return SECRETISH.sub(hide, text)
