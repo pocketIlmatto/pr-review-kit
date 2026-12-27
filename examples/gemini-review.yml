@@ -26,7 +26,9 @@ jobs:
       (github.event.pull_request.head.repo.full_name == github.repository &&
        github.event.pull_request.user.login != 'dependabot[bot]' &&
        !github.event.pull_request.draft)
-    runs-on: [self-hosted, macOS, gemini]
+    # Runs on any Mac or Linux/Podman runner registered with the `gemini` label.
+    # Add `macOS` or `linux` here if you want to pin reviews to one platform.
+    runs-on: [self-hosted, gemini]
     timeout-minutes: 30
     permissions:
       contents: read

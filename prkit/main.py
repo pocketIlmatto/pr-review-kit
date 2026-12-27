@@ -118,7 +118,8 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
 
     pull = gh.pull(number)
     head_sha = pull["head"]["sha"]
-    if (pull.get("head", {}).get("repo") or {}).get("full_name") != repo:
+    head_repo = ((pull.get("head") or {}).get("repo") or {}).get("full_name") or ""
+    if head_repo.lower() != repo.lower():
         print("Not reviewing a pull request from a fork.")
         return 0
     if pull.get("state") != "open":

@@ -1,20 +1,21 @@
 # pr-review-kit
 
 An advisory second reviewer for your GitHub pull requests, run by **Gemini through the Antigravity CLI on your own
-Mac**, signed in with your own Google AI plan. No API key, no cloud bill, no GitHub-hosted minutes.
+Mac or Linux machine**, signed in with your own Google AI plan. No API key, no cloud bill, no GitHub-hosted minutes.
 
-When a pull request opens or gets a new push, GitHub queues a job; a self-hosted runner on your Mac picks it up and
-asks `agy` to review the change. The result comes back as:
+When a pull request opens or gets a new push, GitHub queues a job; a self-hosted runner on your Mac (or in rootless
+Podman on Linux) picks it up and asks `agy` to review the change. The result comes back as:
 
 - one review with inline comments, each tagged P0 to P3 with a confidence, and
 - a `gemini-review` check: green with no findings, grey (neutral) with findings, red only if the repository asks for
   that (`fail_on`).
 
-If the Mac is asleep the job waits in GitHub's queue (up to 24 hours) and nothing else is held up: the check is not
-required unless you make it so.
+If the machine is asleep the job waits in GitHub's queue (up to 24 hours) and nothing else is held up: the check is not
+required unless you make it so. You can also register runners on more than one machine (Macs, Linux hosts, or a mix)
+with the same `gemini` label: GitHub dispatches each job to whichever runner is online and idle.
 
 ```
-PR opened or pushed ──> GitHub queues "gemini-review" ──> runner on your Mac (user "reviewer")
+PR opened or pushed ──> GitHub queues "gemini-review" ──> self-hosted runner (Mac user "reviewer", or Linux Podman)
                                                              │  reads the diff and the repo's rules (API, as text)
                                                              │  agy acp, in an empty folder, read-only profile
                                                              ▼
@@ -27,9 +28,11 @@ PR opened or pushed ──> GitHub queues "gemini-review" ──> runner on your
    the `uses:` line pinned to a commit of this kit.
 2. Optionally copy [`examples/settings.yml`](examples/settings.yml) to `.github/gemini-review.yml` and set the
    repository's own rules (below).
-3. On the Mac, add a runner for the repository: `mac/add-repo.sh OWNER/REPO` (see [the Mac setup](#the-mac-one-time)).
+3. Add a runner for the repository on your Mac (`mac/add-repo.sh OWNER/REPO`, see [the Mac setup](#the-mac-one-time))
+   or on Linux in rootless Podman (`podman/add-repo.sh OWNER/REPO`, see
+   [Linux in rootless Podman](#linux-in-rootless-podman)).
 
-GitHub gives personal accounts runners per repository only (organizations get shared ones), so the Mac runs one
+GitHub gives personal accounts runners per repository only (organizations get shared ones), so each host runs one
 small runner per repository. Each idles at about 50 MB.
 
 ## Each repository's own rules
@@ -83,9 +86,44 @@ You need: an Apple silicon or Intel Mac, `python3` 3.9 or newer (Apple's Command
    a restart, log in to `reviewer` once again.
 
 `mac/doctor.sh` shows each runner, whether it is running, and whether its guard is on.
-`mac/remove-repo.sh OWNER/REPO` removes one.
+`mac/remove-repo.sh OWNER/REPO` removes one (pass `--local` after a repository transfer or manual deletion on GitHub,
+when deregistration returns 404).
 
-## Why it is safe to run on your Mac
+**Administering `reviewer` from your admin account:** while `reviewer` is already logged in at the desktop, you can
+open a shell inside its `Aqua` session (so `svc.sh` and `agy`'s login keychain work, without needing `reviewer`'s
+password) with:
+
+```bash
+sudo launchctl asuser "$(id -u reviewer)" sudo -u reviewer -i
+```
+
+A plain `sudo -u reviewer -i` lands in the wrong launchd session on macOS and cannot reach `reviewer`'s login
+keychain or LaunchAgents.
+
+## Linux in rootless Podman
+
+You need: Linux (`x86_64` or `arm64`), rootless `podman`, `curl`, `python3` 3.9 or newer, and an Antigravity plan.
+No root or `sudo` is needed.
+
+1. **Get the kit:** `git clone https://github.com/pocketIlmatto/pr-review-kit ~/pr-review-kit`
+2. **Build the image and sign in once:** `~/pr-review-kit/podman/setup.sh`. It builds `localhost/pr-review-kit:latest`
+   from [`podman/Containerfile`](podman/Containerfile), creates a persistent `prkit-agy-home` volume, and opens an
+   interactive shell inside the container as the non-root `reviewer` user. Inside that shell, install `agy` (for
+   example into `~/.local/bin/agy`), run `agy acp --login` (or `agy`) to sign in with your Google account, set AI
+   credit overages to **Never** in your plan settings, and type `exit`.
+3. **Check:** `~/pr-review-kit/podman/doctor.sh` should end with "OK: agy answered and is signed in."
+4. **Add a runner per repository:** `~/pr-review-kit/podman/add-repo.sh OWNER/REPO`. It downloads and verifies
+   GitHub's Linux runner into a per-repository volume (`prkit-runner-OWNER-REPO`), mounts the job-started guard
+   read-only at `/hooks/job-started.sh`, asks which model to review with, and starts a hardened container
+   (`--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, non-root `reviewer` user) managed by
+   `systemd --user` (or detached with `--restart=unless-stopped` if `systemd --user` isn't available).
+5. **Keep it running when logged out (optional):** `loginctl enable-linger "$USER"`.
+
+`podman/doctor.sh`, `podman/set-model.sh OWNER/REPO`, and `podman/remove-repo.sh OWNER/REPO [--local]` mirror the
+Mac scripts. Make sure the repository's `.github/workflows/gemini-review.yml` uses `runs-on: [self-hosted, gemini]`
+(without `macOS`) so Linux runners can pick up jobs alongside any Mac runners in your pool.
+
+## Why it is safe to run on your machine
 
 - **The workflow comes from the default branch.** It runs on `pull_request_target`, so a pull request can't change
   the workflow or the kit version that runs, and it skips forks, Dependabot and drafts.
@@ -100,8 +138,10 @@ You need: an Apple silicon or Intel Mac, `python3` 3.9 or newer (Apple's Command
 - **The runner only runs the review.** A job-started hook (`mac/job-started.sh`) fails every job that is not the
   review workflow, from the default branch, of the runner's own repository, before any step runs. So no other
   workflow, and no workflow a pull request adds, can use your Mac, even in a public repository.
-- **A separate standard macOS user** holds only the `agy` login. The GitHub token the job gets can only read the
-  repository and write comments and checks, and expires with the job.
+- **A separate standard macOS user or rootless Podman container** holds only the `agy` login. On macOS, the runner
+  runs under a standard user with no SSH keys, `gh` login or cloud folders; on Linux, each runner runs as a non-root
+  user inside a read-only, capability-dropped rootless Podman container with its job guard mounted read-only. The
+  GitHub token the job gets can only read the repository and write comments and checks, and expires with the job.
 
 ## When something goes wrong
 
@@ -115,7 +155,8 @@ The check says what happened, in its title:
 | agy is not installed for the runner's user | Install it as `reviewer`, or set the action's `agy-path` |
 | Too large to review | Raise `max_diff_lines`, or skip generated files with `skip_paths` |
 
-To review a pull request again, run the workflow by hand (Actions > gemini-review > Run workflow, with its number).
+To review an open pull request again, run the workflow by hand (Actions > gemini-review > Run workflow, with its
+number). Closed or merged pull requests are skipped.
 
 ## Terms
 
