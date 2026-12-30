@@ -98,18 +98,22 @@ class GitHub:
         return None
 
     def review_comments(self, number: int, limit: int = 500) -> list:
-        """The pull request's inline review comments, oldest first, a page of 100 at a time."""
+        """The pull request's newest inline review comments (at most `limit`), returned oldest first.
+
+        Read newest first, so on a very long pull request the latest findings and replies are the ones kept.
+        """
         out: list = []
         page = 1
         while len(out) < limit:
-            batch = self.get(f"/repos/{self.repo}/pulls/{number}/comments?per_page=100&page={page}")
+            batch = self.get(f"/repos/{self.repo}/pulls/{number}/comments?sort=created&direction=desc"
+                             f"&per_page=100&page={page}")
             if not batch:
                 break
             out.extend(batch)
             if len(batch) < 100:
                 break
             page += 1
-        return out
+        return list(reversed(out[:limit]))
 
     def reviews(self, number: int) -> list:
         return self.get(f"/repos/{self.repo}/pulls/{number}/reviews?per_page=100") or []
