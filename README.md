@@ -58,7 +58,7 @@ never from the pull request, so a pull request can't loosen the review it gets.
 | `model` | the runner's pick, else `gemini-4-neon-high` | Antigravity model id; leave it out to use the model picked when the runner was set up |
 | `fail_on` | `never` | `P0`, `P1` or `P2` turns the check red on a finding that bad |
 | `review_drafts` | `false` | Review draft pull requests too |
-| `earlier_threads` | `true` | Show the reviewer its own earlier inline threads on the pull request, with their replies, so it doesn't repeat a finding that was fixed, answered or shown not to reproduce |
+| `earlier_threads` | `true` | Show the reviewer its own earlier inline threads on the pull request, with their replies, so it doesn't repeat a finding that was fixed, answered or shown not to reproduce. Off when `fail_on` is set, so a finding left out as a repeat can't turn the check green |
 | `after_close` | `comment` | If the pull request merges or closes while the review runs: `comment` lists the findings in one plain comment (no inline threads); `check` puts them on the check only |
 
 The file is simple YAML (keys, values, lists, `|` blocks). A mistake in it shows on the check, by name. The check

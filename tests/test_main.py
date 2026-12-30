@@ -132,6 +132,14 @@ class RunTest(unittest.TestCase):
         main.run(env, gh)
         self.assertNotIn("Old worry", recorded(record)["prompts"][0])
 
+    def test_earlier_threads_are_left_out_when_the_check_can_fail(self):
+        env, record = env_for()
+        bot = {"login": "github-actions[bot]", "type": "Bot"}
+        gh = FakeGitHub(settings="fail_on: P1\n", comments=[
+            {"id": 1, "path": "src/a.py", "line": 2, "user": bot, "body": "**P1: Old worry**\n\n<!-- pr-review-kit finding -->"}])
+        main.run(env, gh)
+        self.assertNotIn("Old worry", recorded(record)["prompts"][0])
+
     def test_merged_during_the_review_posts_one_comment_and_no_threads(self):
         env, _ = env_for()
         gh = FakeGitHub(merges_during_review=True)

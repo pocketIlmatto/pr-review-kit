@@ -194,7 +194,10 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
         deadline = time.monotonic() + minutes * 60
         factory = session_factory or (lambda: agy.Session(agy_bin, model, deadline))
         threads = []
-        if settings.earlier_threads:
+        # With fail_on set, the check's colour comes from this run's findings alone, so an earlier finding left out
+        # as a repeat could turn the check green while the bug is still there. Like the already-reviewed skip, repeat
+        # suppression is for advisory reviews only.
+        if settings.earlier_threads and settings.fail_on == "never":
             try:
                 threads = prompt.earlier_threads(gh.review_comments(number), reviewer)
             except GitHubError as e:

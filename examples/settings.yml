@@ -44,7 +44,7 @@ fail_on: never
 review_drafts: false
 
 # Show the reviewer its own earlier inline threads on this pull request, with the replies, so it doesn't raise a
-# finding again that was fixed, answered or shown not to reproduce. Default true.
+# finding again that was fixed, answered or shown not to reproduce. Default true; not used when fail_on is set.
 earlier_threads: true
 
 # When the pull request merges or closes while the review runs: comment (default) lists the findings in one plain
