@@ -44,5 +44,7 @@ runs:
         PRKIT_REVIEWER_NAME: ${{ inputs.reviewer-name }}
         PRKIT_TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
         PRKIT_PR: ${{ inputs.pr }}
+      # exec: Python takes the shell's place, so a cancelled job's signal reaches it and it can close the check
+      # before the runner kills it. Behind a waiting shell it got no signal and the check stayed "in progress".
       run: |
-        "$PRKIT_PYTHON" -I "$GITHUB_ACTION_PATH/review.py"
+        exec "$PRKIT_PYTHON" -I "$GITHUB_ACTION_PATH/review.py"

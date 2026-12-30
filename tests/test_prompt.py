@@ -54,3 +54,17 @@ class PromptTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EarlierThreadsTest(unittest.TestCase):
+    def test_a_long_newest_thread_does_not_hide_older_ones(self):
+        bot = {"login": "github-actions[bot]", "type": "Bot"}
+        old = {"id": 1, "path": "a.py", "line": 1, "user": bot, "body": "**P2: Old**\n\n" + prompt.FINDING_MARKER}
+        new = {"id": 2, "path": "a.py", "line": 2, "user": bot, "body": "**P2: New**\n\n" + prompt.FINDING_MARKER}
+        replies = [{"id": 10 + i, "in_reply_to_id": 2, "user": {"login": "a", "type": "User"},
+                    "body": f"reply {i} " + "x" * 1990} for i in range(20)]
+        threads = prompt.earlier_threads([old, new] + replies, "Gemini")
+        self.assertEqual([t["finding"].split("\n")[0] for t in threads], ["**P2: Old**", "**P2: New**"])
+        kept = threads[1]["replies"]
+        self.assertTrue(kept and kept[-1]["text"].startswith("reply 19"), "the latest replies are kept")
+        self.assertTrue(threads[1]["earlier_replies_left_out"])

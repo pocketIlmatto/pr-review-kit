@@ -42,3 +42,11 @@ fail_on: never
 
 # Review draft pull requests too. Default false.
 review_drafts: false
+
+# Show the reviewer its own earlier inline threads on this pull request, with the replies, so it doesn't raise a
+# finding again that was fixed, answered or shown not to reproduce. Default true; not used when fail_on is set.
+earlier_threads: true
+
+# When the pull request merges or closes while the review runs: comment (default) lists the findings in one plain
+# comment, with no inline threads; check puts them on the check only.
+after_close: comment

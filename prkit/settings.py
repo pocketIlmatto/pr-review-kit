@@ -40,6 +40,12 @@ class Settings:
     fail_on: str = "never"
     # Review drafts too.
     review_drafts: bool = False
+    # Show the reviewer its own earlier inline threads on the pull request, with the replies, so it doesn't repeat
+    # a finding that was fixed, answered or shown not to reproduce.
+    earlier_threads: bool = True
+    # What to do with findings when the pull request merged or closed while the review ran: "comment" posts them in
+    # one plain comment (no inline threads to answer), "check" puts them on the check only.
+    after_close: str = "comment"
 
 
 class SettingsError(ValueError):
@@ -163,13 +169,18 @@ def from_dict(data: dict) -> Settings:
         if v not in ("never", "P0", "P1", "P2"):
             raise SettingsError("fail_on: never, P0, P1 or P2")
         s.fail_on = v
+    if "after_close" in data:
+        v = str(data["after_close"]).strip().lower()
+        if v not in ("comment", "check"):
+            raise SettingsError("after_close: comment or check")
+        s.after_close = v
     for key, lo, hi in (("min_confidence", 1, 5), ("max_diff_lines", 1, 200000), ("min_diff_lines", 0, 200000)):
         if key in data:
             v = data[key]
             if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
                 raise SettingsError(f"{key}: a whole number from {lo} to {hi}")
             setattr(s, key, v)
-    for key in ("verify", "review_drafts"):
+    for key in ("verify", "review_drafts", "earlier_threads"):
         if key in data:
             if not isinstance(data[key], bool):
                 raise SettingsError(f"{key}: true or false")

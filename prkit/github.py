@@ -97,6 +97,24 @@ class GitHub:
             return base64.b64decode(data["content"]).decode("utf-8", "replace")
         return None
 
+    def review_comments(self, number: int, limit: int = 500) -> list:
+        """The pull request's newest inline review comments (at most `limit`), returned oldest first.
+
+        Read newest first, so on a very long pull request the latest findings and replies are the ones kept.
+        """
+        out: list = []
+        page = 1
+        while len(out) < limit:
+            batch = self.get(f"/repos/{self.repo}/pulls/{number}/comments?sort=created&direction=desc"
+                             f"&per_page=100&page={page}")
+            if not batch:
+                break
+            out.extend(batch)
+            if len(batch) < 100:
+                break
+            page += 1
+        return list(reversed(out[:limit]))
+
     def reviews(self, number: int) -> list:
         return self.get(f"/repos/{self.repo}/pulls/{number}/reviews?per_page=100") or []
 
@@ -119,6 +137,9 @@ class GitHub:
             f"/repos/{self.repo}/check-runs/{check_id}",
             {"status": "completed", "conclusion": conclusion, "output": {"title": title[:255], "summary": summary[:65000]}},
         )
+
+    def post_comment(self, number: int, body: str) -> dict:
+        return self.post(f"/repos/{self.repo}/issues/{number}/comments", {"body": body})
 
     def post_review(self, number: int, head_sha: str, body: str, comments: list) -> dict:
         return self.post(
