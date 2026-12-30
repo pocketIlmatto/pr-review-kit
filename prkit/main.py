@@ -39,7 +39,8 @@ def find_agy(given: str = "") -> str | None:
 
 
 def comment_body(f: prompt.Finding, reviewer: str) -> str:
-    return f"**{f.severity}: {f.title}**\n\n{f.body}\n\n<sub>{reviewer} · confidence {f.confidence}/5</sub>"
+    return (f"**{f.severity}: {f.title}**\n\n{f.body}\n\n<sub>{reviewer} · confidence {f.confidence}/5</sub>\n"
+            f"{prompt.FINDING_MARKER}")
 
 
 def place(findings: list, the_diff: diff.Diff):
@@ -58,8 +59,11 @@ def place(findings: list, the_diff: diff.Diff):
 
 
 def review_text(summary: str, inline: list, other: list, head_sha: str, reviewer: str, model: str,
-                notes: list) -> str:
+                notes: list, closed: str = "") -> str:
     lines = [f"### {reviewer} review (advisory)", ""]
+    if closed:
+        lines += [f"This pull request {closed} while the review ran, so the findings are listed here rather than as "
+                  "threads on the code. Fix any that matter in a new pull request.", ""]
     if summary:
         lines += [summary, ""]
     total = len(inline) + len(other)
@@ -69,7 +73,7 @@ def review_text(summary: str, inline: list, other: list, head_sha: str, reviewer
     if total:
         lines.append(f"{total} finding{'s' if total != 1 else ''}: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())) + ".")
     if other:
-        lines += ["", "Findings on lines outside the diff:"]
+        lines += ["", "Findings:" if closed else "Findings on lines outside the diff:"]
         for f in other:
             where = f"`{f.path}`" + (f" line {f.line}" if f.line else "")
             lines.append(f"- **{f.severity}: {f.title}** ({where}): {f.body}")
@@ -189,8 +193,14 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
         minutes = float(env.get("PRKIT_TIMEOUT_MINUTES") or 20)
         deadline = time.monotonic() + minutes * 60
         factory = session_factory or (lambda: agy.Session(agy_bin, model, deadline))
+        threads = []
+        if settings.earlier_threads:
+            try:
+                threads = prompt.earlier_threads(gh.review_comments(number), reviewer)
+            except GitHubError as e:
+                notes.append(f"earlier threads could not be read (HTTP {e.status})")
         text = prompt.review_prompt(repo, pull.get("title", ""), pull.get("body") or "", the_diff.text(), guidelines,
-                                    settings, notes)
+                                    settings, notes, threads)
         with factory() as s:
             answer = s.ask(text)
             try:
@@ -214,6 +224,21 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
         findings = prompt.keep(findings, settings)
         inline, other = place(findings, the_diff)
         conclusion = conclusion_for(findings, settings.fail_on)
+        # The review can take minutes: if the pull request merged or closed meanwhile, inline threads would land on
+        # a finished pull request where nobody answers them.
+        closed = ""
+        if findings:
+            now = gh.pull(number)
+            if now.get("state") != "open":
+                closed = "merged" if now.get("merged") or now.get("merged_at") else "was closed"
+        if findings and closed:
+            listed = "\n".join(f"- {f.severity} `{f.path}`:{f.line} {f.title}" for f in findings)
+            title = f"{len(findings)} finding{'s' if len(findings) != 1 else ''}, worst {findings[0].severity} " \
+                    f"(after the pull request {closed})"
+            if settings.after_close == "comment":
+                gh.post_comment(number, review_text(summary, [], inline + other, head_sha, reviewer, model, notes,
+                                                    closed=closed))
+            return finish(conclusion, title, (summary + "\n\n" if summary else "") + listed)
         if findings:
             body = review_text(summary, inline, other, head_sha, reviewer, model, notes)
             comments = [{"path": f.path, "line": f.line, "side": "RIGHT", "body": comment_body(f, reviewer)} for f in inline]

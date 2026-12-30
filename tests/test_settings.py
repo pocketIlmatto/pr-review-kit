@@ -48,7 +48,7 @@ review_drafts: yes
 
     def test_mistakes_are_named(self):
         for bad in ("min_severity: P9", "min_confidence: 9", "verify: maybe", "colour: red", "fail_on: P3",
-                    "  indented: 1", "no colon here", "max_diff_lines: 0"):
+                    "after_close: skip", "earlier_threads: maybe", "  indented: 1", "no colon here", "max_diff_lines: 0"):
             with self.subTest(bad=bad), self.assertRaises(SettingsError):
                 load(bad)
 

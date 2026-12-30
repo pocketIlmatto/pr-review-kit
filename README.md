@@ -58,9 +58,15 @@ never from the pull request, so a pull request can't loosen the review it gets.
 | `model` | the runner's pick, else `gemini-4-neon-high` | Antigravity model id; leave it out to use the model picked when the runner was set up |
 | `fail_on` | `never` | `P0`, `P1` or `P2` turns the check red on a finding that bad |
 | `review_drafts` | `false` | Review draft pull requests too |
+| `earlier_threads` | `true` | Show the reviewer its own earlier inline threads on the pull request, with their replies, so it doesn't repeat a finding that was fixed, answered or shown not to reproduce |
+| `after_close` | `comment` | If the pull request merges or closes while the review runs: `comment` lists the findings in one plain comment (no inline threads); `check` puts them on the check only |
 
 The file is simple YAML (keys, values, lists, `|` blocks). A mistake in it shows on the check, by name. The check
 always names the model that reviewed.
+
+A review with no findings at or above the bar posts only the check ("No problems found"), never a pull request
+review, so the pull request's reviews list only the runs that found something. Count clean passes on the
+`gemini-review` check.
 
 ## The Mac, one time
 
@@ -156,7 +162,8 @@ The check says what happened, in its title:
 | Too large to review | Raise `max_diff_lines`, or skip generated files with `skip_paths` |
 
 To review an open pull request again, run the workflow by hand (Actions > gemini-review > Run workflow, with its
-number). Closed or merged pull requests are skipped.
+number). Closed or merged pull requests are skipped. A pull request that merges while its review runs gets the
+findings in one plain comment instead of inline threads (`after_close`).
 
 ## Terms
 

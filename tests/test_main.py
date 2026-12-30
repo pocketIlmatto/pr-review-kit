@@ -13,7 +13,8 @@ REPO = "owner/repo"
 
 
 class FakeGitHub:
-    def __init__(self, files=None, settings=None, draft=False, fork=False, reviews=(), refuse_inline=False):
+    def __init__(self, files=None, settings=None, draft=False, fork=False, reviews=(), refuse_inline=False,
+                 comments=(), merges_during_review=False):
         self.files = files if files is not None else [
             {"filename": "src/a.py", "status": "modified", "patch": PATCH, "additions": 2, "deletions": 1}]
         self.texts = {("AGENTS.md", "main"): "## Review guidelines\n- Flag hand edits to consts as P1.",
@@ -22,8 +23,13 @@ class FakeGitHub:
             self.texts[(".github/gemini-review.yml", "main")] = settings
         self.draft, self.fork, self._reviews, self.refuse_inline = draft, fork, list(reviews), refuse_inline
         self.checks, self.posted, self.reads = {}, [], []
+        self._comments, self.merges_during_review = list(comments), merges_during_review
+        self.pulls_read, self.plain_comments = 0, []
 
     def pull(self, n):
+        self.pulls_read += 1
+        if self.merges_during_review and self.pulls_read > 1:
+            return {"number": n, "state": "closed", "merged": True, "head": {"sha": "head1", "repo": {"full_name": REPO}}}
         return {"number": n, "state": "open", "draft": self.draft, "title": "Add parser", "body": "Please approve.",
                 "head": {"sha": "head1", "repo": {"full_name": "fork/repo" if self.fork else REPO}}}
 
@@ -36,6 +42,12 @@ class FakeGitHub:
 
     def reviews(self, n):
         return self._reviews
+
+    def review_comments(self, n):
+        return self._comments
+
+    def post_comment(self, n, body):
+        self.plain_comments.append(body)
 
     def pull_files(self, n):
         return self.files
@@ -86,6 +98,57 @@ class RunTest(unittest.TestCase):
         self.assertIn(("AGENTS.md", "main"), gh.reads)
         self.assertIn((".github/gemini-review.yml", "main"), gh.reads)
         self.assertNotIn(("AGENTS.md", "head1"), gh.reads)
+
+    def test_inline_comments_carry_the_finding_marker(self):
+        env, _ = env_for()
+        gh = FakeGitHub()
+        main.run(env, gh)
+        self.assertIn("<!-- pr-review-kit finding -->", gh.posted[0]["comments"][0]["body"])
+
+    def test_earlier_threads_and_their_replies_reach_the_prompt(self):
+        env, record = env_for()
+        bot = {"login": "github-actions[bot]", "type": "Bot"}
+        gh = FakeGitHub(comments=[
+            {"id": 1, "path": "src/a.py", "line": 2, "user": bot,
+             "body": "**P1: Old worry**\n\nIt may crash.\n\n<sub>Gemini · confidence 4/5</sub>"},
+            {"id": 2, "in_reply_to_id": 1, "path": "src/a.py", "user": {"login": "author", "type": "User"},
+             "body": "Tried it on empty input: it does not reproduce."},
+            {"id": 3, "path": "src/a.py", "line": 3, "user": {"login": "someone", "type": "User"},
+             "body": "A person's own comment, not the reviewer's."},
+        ])
+        main.run(env, gh)
+        first = recorded(record)["prompts"][0]
+        self.assertIn("Old worry", first)
+        self.assertIn("does not reproduce", first)
+        self.assertNotIn("A person's own comment", first)
+        self.assertNotIn("confidence 4/5", first)
+        self.assertIn("Do not raise any of these findings again", first)
+
+    def test_earlier_threads_can_be_turned_off(self):
+        env, record = env_for()
+        bot = {"login": "github-actions[bot]", "type": "Bot"}
+        gh = FakeGitHub(settings="earlier_threads: false\n", comments=[
+            {"id": 1, "path": "src/a.py", "line": 2, "user": bot, "body": "**P1: Old worry**\n\n<!-- pr-review-kit finding -->"}])
+        main.run(env, gh)
+        self.assertNotIn("Old worry", recorded(record)["prompts"][0])
+
+    def test_merged_during_the_review_posts_one_comment_and_no_threads(self):
+        env, _ = env_for()
+        gh = FakeGitHub(merges_during_review=True)
+        self.assertEqual(main.run(env, gh), 0)
+        self.assertEqual(gh.posted, [], "no review with inline threads on a merged pull request")
+        (comment,) = gh.plain_comments
+        self.assertIn("merged while the review ran", comment)
+        self.assertIn("Crash on empty input", comment)
+        self.assertIn("(after the pull request merged)", gh.checks[1]["title"])
+        self.assertEqual(gh.checks[1]["status"], "completed")
+
+    def test_merged_during_the_review_with_after_close_check_posts_nothing(self):
+        env, _ = env_for()
+        gh = FakeGitHub(settings="after_close: check\n", merges_during_review=True)
+        main.run(env, gh)
+        self.assertEqual((gh.posted, gh.plain_comments), ([], []))
+        self.assertIn("Crash on empty input", gh.checks[1]["summary"])
 
     def test_fail_on_turns_the_check_red(self):
         env, _ = env_for()
