@@ -238,7 +238,11 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
             if settings.after_close == "comment":
                 gh.post_comment(number, review_text(summary, [], inline + other, head_sha, reviewer, model, notes,
                                                     closed=closed))
-            return finish(conclusion, title, (summary + "\n\n" if summary else "") + listed)
+                return finish(conclusion, title, (summary + "\n\n" if summary else "") + listed)
+            # The check is the only place these findings appear, so it keeps each one's whole explanation.
+            full = "\n\n".join(f"**{f.severity}: {f.title}** (`{f.path}`" + (f" line {f.line}" if f.line else "") +
+                                 f")\n\n{f.body}" for f in findings)
+            return finish(conclusion, title, (summary + "\n\n" if summary else "") + full)
         if findings:
             body = review_text(summary, inline, other, head_sha, reviewer, model, notes)
             comments = [{"path": f.path, "line": f.line, "side": "RIGHT", "body": comment_body(f, reviewer)} for f in inline]

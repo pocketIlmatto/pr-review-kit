@@ -12,6 +12,7 @@ MAX_GUIDELINE_CHARS = 60_000
 MAX_CONTEXT_CHARS = 200_000
 MAX_THREAD_CHARS = 30_000
 MAX_THREAD_BODY = 2_000
+MAX_ONE_THREAD = 8_000
 # Marks the kit's own inline comments, so a later run can find its earlier threads.
 FINDING_MARKER = "<!-- pr-review-kit finding -->"
 
@@ -90,12 +91,17 @@ def earlier_threads(comments: list, reviewer: str) -> list:
                 text = _strip_footer(text, reviewer)
             roots[c["in_reply_to_id"]]["replies"].append({"author": author, "text": text[:MAX_THREAD_BODY]})
     threads = [roots[i] for i in order]
-    # Keep the newest threads that fit.
+    for t in threads:
+        # A long discussion keeps its finding and its latest replies, the ones most likely to settle it.
+        while t["replies"] and len(json.dumps(t)) > MAX_ONE_THREAD:
+            t["replies"].pop(0)
+            t["earlier_replies_left_out"] = True
+    # Keep the newest threads that fit; one that doesn't fit doesn't stop older, shorter ones.
     kept, used = [], 0
     for t in reversed(threads):
         size = len(json.dumps(t))
         if used + size > MAX_THREAD_CHARS:
-            break
+            continue
         kept.append(t)
         used += size
     return list(reversed(kept))

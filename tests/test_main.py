@@ -149,6 +149,7 @@ class RunTest(unittest.TestCase):
         main.run(env, gh)
         self.assertEqual((gh.posted, gh.plain_comments), ([], []))
         self.assertIn("Crash on empty input", gh.checks[1]["summary"])
+        self.assertGreater(len(gh.checks[1]["summary"]), 200, "the check keeps each finding's explanation")
 
     def test_fail_on_turns_the_check_red(self):
         env, _ = env_for()
