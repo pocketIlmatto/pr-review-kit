@@ -30,7 +30,9 @@ class PromptTest(unittest.TestCase):
             {"line": 1, "severity": "P1"},
             "junk",
         ]})
-        summary, found = prompt.parse_review(answer)
+        dropped = []
+        summary, found = prompt.parse_review(answer, dropped)
+        self.assertEqual([f.severity for f, reason in dropped], ["unknown", "P1", "unknown"])
         self.assertEqual(summary, "s")
         self.assertEqual(len(found), 1)
         f = found[0]
@@ -39,16 +41,18 @@ class PromptTest(unittest.TestCase):
     def test_verdicts_drop_and_never_raise(self):
         fs = [prompt.Finding("a", 1, "P2", 3, "t", "b"), prompt.Finding("a", 2, "P1", 3, "t", "b"),
               prompt.Finding("a", 3, "P1", 3, "t", "b")]
+        dropped = []
         kept = prompt.apply_verdicts(fs, json.dumps({"verdicts": [
             {"id": 0, "keep": True, "severity": "P0", "confidence": 5},
             {"id": 1, "keep": False},
-        ]}))
+        ]}), dropped)
+        self.assertEqual(dropped, [(fs[1], "Verifier rejected it")])
         self.assertEqual([(f.line, f.severity, f.confidence) for f in kept], [(1, "P2", 5), (3, "P1", 3)])
 
     def test_keep_applies_the_bar_and_sorts(self):
         fs = [prompt.Finding("b", 1, "P2", 4, "t", "b"), prompt.Finding("a", 1, "P0", 3, "t", "b"),
               prompt.Finding("a", 2, "P3", 5, "t", "b"), prompt.Finding("a", 3, "P1", 2, "t", "b")]
-        kept = prompt.keep(fs, Settings(min_severity="P2", min_confidence=3))
+        kept = prompt.keep(fs, Settings(min_severity="P2", min_confidence=3), [])
         self.assertEqual([f.severity for f in kept], ["P0", "P2"])
 
 

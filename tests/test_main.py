@@ -4,8 +4,9 @@ import json
 import os
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
-from prkit import main
+from prkit import main, prompt
 from prkit.github import GitHubError
 from tests.helpers import PATCH, fake_agy, recorded
 
@@ -56,8 +57,8 @@ class FakeGitHub:
         self.checks[1] = {"name": name, "sha": sha, "status": "in_progress"}
         return 1
 
-    def finish_check(self, cid, conclusion, title, summary):
-        self.checks[cid].update(status="completed", conclusion=conclusion, title=title, summary=summary)
+    def finish_check(self, cid, conclusion, title, summary, text=""):
+        self.checks[cid].update(status="completed", conclusion=conclusion, title=title, summary=summary, text=text)
 
     def post_review(self, n, sha, body, comments):
         if comments and self.refuse_inline:
@@ -241,12 +242,95 @@ class RunTest(unittest.TestCase):
         self.assertEqual(gh.checks[1]["title"], "2 findings, worst P1")
         self.assertTrue(os.path.exists(record))
 
-    def test_clean_review_posts_only_the_check(self):
-        env, _ = env_for()
+    def test_all_below_min_severity_skips_verification(self):
+        env, record = env_for()
         gh = FakeGitHub(settings="min_severity: P0\n")
         main.run(env, gh)
+        self.assertEqual(len(recorded(record)["prompts"]), 1)
+        self.assertEqual(gh.posted, [])
+        check = gh.checks[1]
+        self.assertEqual((check["conclusion"], check["title"]), ("success", "No findings kept (5 dropped, worst P1)"))
+        self.assertIn("below min_severity P0", check["text"])
+
+    def test_clean_review_posts_only_the_check(self):
+        env, _ = env_for()
+        gh = FakeGitHub()
+        session = Mock()
+        session.ask.return_value = '{"findings": []}'
+        main.run(env, gh, lambda: contextlib.nullcontext(session))
         self.assertEqual(gh.posted, [])
         self.assertEqual((gh.checks[1]["conclusion"], gh.checks[1]["title"]), ("success", "No problems found"))
+        self.assertEqual(gh.checks[1]["text"], "")
+
+    def test_dropped_findings_are_explained_only_on_the_check(self):
+        env, _ = env_for()
+        gh = FakeGitHub(settings="fail_on: P1\n")
+        session = Mock()
+        session.ask.side_effect = [
+            json.dumps({"summary": "Two urgent parser bugs below.", "findings": [
+                {"path": "src/a.py", "line": 2, "severity": "P1", "title": "Empty input", "body": "Index error."},
+                {"path": "src/a.py", "line": 3, "severity": "P1", "title": "Invalid input"},
+            ]}),
+            json.dumps({"verdicts": [
+                {"id": 0, "keep": False, "why": "The caller\nchecks the length."},
+                {"id": 1, "keep": True, "severity": "P3", "why": "Only a typo."},
+            ]}),
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "summary")
+            with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": path}):
+                self.assertEqual(main.run(env, gh, lambda: contextlib.nullcontext(session)), 0)
+            with open(path, encoding="utf-8") as f:
+                step = f.read()
+        check = gh.checks[1]
+        self.assertEqual((gh.posted, gh.plain_comments), ([], []))
+        self.assertEqual((check["conclusion"], check["title"]), ("success", "No findings kept (2 dropped, worst P1)"))
+        self.assertNotIn("Two urgent", check["summary"] + step)
+        self.assertIn("2 dropped", check["summary"])
+        self.assertIn("P1 src/a.py:2 Empty input", check["text"])
+        self.assertIn("Index error.", check["text"])
+        self.assertIn("The caller checks the length.", check["text"])
+        self.assertIn("P1 src/a.py:3 Invalid input", check["text"])
+        self.assertIn("P3 is below min_severity P2", check["text"])
+        self.assertIn("Only a typo.", check["text"])
+        self.assertIn(check["text"], step)
+
+    def test_missing_list_retries_and_a_malformed_finding_is_visible(self):
+        env, _ = env_for()
+        gh = FakeGitHub()
+        session = Mock()
+        session.ask.side_effect = ['{"summary": "One urgent bug."}',
+                                   '{"findings": [{"severity": "P1", "title": "Lost update"}]}']
+        main.run(env, gh, lambda: contextlib.nullcontext(session))
+        check = gh.checks[1]
+        self.assertEqual(check["title"], "No findings kept (1 dropped, worst P1)")
+        self.assertIn("Lost update", check["text"])
+        self.assertIn("Missing or invalid severity or path", check["text"])
+        self.assertEqual(gh.posted, [])
+
+    def test_long_drop_list_stays_within_the_check_limit(self):
+        finding = prompt.Finding("a.py", 1, "P2", 3, "Parser", "🐍" * 500)
+        text = main.dropped_text([(finding, "Verifier rejected it")] * 100)
+        self.assertLess(len(text.encode("utf-8")), 65000)
+        self.assertIn("more omitted for length", text)
+
+    def test_mixed_review_counts_only_kept_findings_on_every_posting_path(self):
+        for closed, after, refuse in [(False, "comment", False), (False, "comment", True),
+                                      (True, "comment", False), (True, "check", False)]:
+            with self.subTest(closed=closed, after=after, refuse=refuse):
+                env, _ = env_for()
+                gh = FakeGitHub(settings=f"after_close: {after}\n", merges_during_review=closed, refuse_inline=refuse)
+                main.run(env, gh)
+                check = gh.checks[1]
+                self.assertIn("2 findings, worst P1", check["title"])
+                self.assertIn("3 dropped", check["summary"])
+                self.assertIn("False alarm", check["text"])
+                self.assertIn("handled above", check["text"])
+                self.assertIn("confidence 2 is below min_confidence 3", check["text"])
+                self.assertIn("below min_severity P2", check["text"])
+                public_review = json.dumps([gh.posted, gh.plain_comments])
+                self.assertNotIn("False alarm", public_review)
+                self.assertNotIn("Five bugs", check["summary"] + public_review)
 
 
 class SelftestTest(unittest.TestCase):

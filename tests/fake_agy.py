@@ -44,7 +44,7 @@ def say(sid, text):
 
 
 REVIEW = {
-    "summary": "Adds a parser.",
+    "summary": "Five bugs in the parser.",
     "findings": [
         {"path": "src/a.py", "line": 2, "severity": "P1", "confidence": 5, "title": "Crash on empty input",
          "body": "x[0] fails when x is empty."},

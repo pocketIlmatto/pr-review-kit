@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import Mock
 
 from prkit.github import GitHub
 
@@ -14,6 +15,15 @@ class PagedGitHub(GitHub):
         newest_first = list(reversed(self.comments))
         page = int(path.rsplit("page=", 1)[1])
         return newest_first[(page - 1) * 100:page * 100]
+
+
+class CheckTest(unittest.TestCase):
+    def test_dropped_findings_go_in_the_checks_text_field(self):
+        gh = GitHub("t", "owner/repo")
+        gh.patch = Mock()
+        gh.finish_check(1, "success", "Title", "Counts", "Dropped findings")
+        self.assertEqual(gh.patch.call_args.args[1]["output"],
+                         {"title": "Title", "summary": "Counts", "text": "Dropped findings"})
 
 
 class ReviewCommentsTest(unittest.TestCase):

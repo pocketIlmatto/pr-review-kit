@@ -58,14 +58,12 @@ def place(findings: list, the_diff: diff.Diff):
     return inline, other
 
 
-def review_text(summary: str, inline: list, other: list, head_sha: str, reviewer: str, model: str,
+def review_text(inline: list, other: list, head_sha: str, reviewer: str, model: str,
                 notes: list, closed: str = "") -> str:
     lines = [f"### {reviewer} review (advisory)", ""]
     if closed:
         lines += [f"This pull request {closed} while the review ran, so the findings are listed here rather than as "
                   "threads on the code. Fix any that matter in a new pull request.", ""]
-    if summary:
-        lines += [summary, ""]
     total = len(inline) + len(other)
     counts = {}
     for f in inline + other:
@@ -81,6 +79,33 @@ def review_text(summary: str, inline: list, other: list, head_sha: str, reviewer
         lines += ["", "Not reviewed: " + "; ".join(notes) + "."]
     lines += ["", f"<sub>{model} via Antigravity CLI on a self-hosted runner, commit {head_sha[:7]}. "
                   "Advisory: it does not approve or block.</sub>", f"{MARKER} sha={head_sha} -->"]
+    return "\n".join(lines)
+
+
+def dropped_text(dropped: list) -> str:
+    """Keep untrusted text on one indented code line per finding, within the check's byte limit."""
+    if not dropped:
+        return ""
+
+    def short(value: str, limit: int) -> str:
+        line = " ".join(value.split())
+        return line if len(line) <= limit else line[:limit - 1] + "…"
+
+    lines = ["### Dropped findings", ""]
+    size = 0
+    for i, (f, reason) in enumerate(dropped):
+        where = short(f.path, 250) + (f":{f.line}" if f.line else "")
+        line = f"    {f.original_severity} {where} {short(f.title, 200)}"
+        if f.body:
+            line += " — " + short(f.body, 240)
+        line += " — " + reason
+        if f.why:
+            line += ". " + short(f.why, 400)
+        size += len(line.encode("utf-8")) + 1
+        if size > 64000:
+            lines += ["", f"{len(dropped) - i} more omitted for length."]
+            break
+        lines.append(line)
     return "\n".join(lines)
 
 
@@ -135,10 +160,12 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
 
     used = {"model": ""}
 
-    def finish(conclusion: str, title: str, summary: str, code: int = 0) -> int:
+    def finish(conclusion: str, title: str, summary: str, code: int = 0, *, details: str = "") -> int:
         if used["model"]:
             summary += f"\n\nModel: `{used['model']}` (Antigravity CLI)."
-        gh.finish_check(check_id, conclusion, title, summary)
+        gh.finish_check(check_id, conclusion, title, summary, details)
+        if details:
+            summary += "\n\n" + details
         write_summary(f"## {check_name}\n\n**{title}**\n\n{summary}")
         print(f"{conclusion}: {title}")
         return code
@@ -206,13 +233,13 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
                                     settings, notes, threads)
         with factory() as s:
             answer = s.ask(text)
+            dropped = []
             try:
-                summary, findings = prompt.parse_review(answer)
+                _, findings = prompt.parse_review(answer, dropped)
             except ValueError:
-                summary, findings = prompt.parse_review(
-                    s.ask("That answer was not the JSON object asked for. Answer again with only the JSON object."))
-            floor = severity_rank(settings.min_severity)
-            findings = [f for f in findings if severity_rank(f.severity) <= floor]
+                _, findings = prompt.parse_review(
+                    s.ask("That answer was not the JSON object asked for. Answer again with only the JSON object."), dropped)
+            findings = prompt.keep(findings, settings, dropped, before_verify=True)
             if settings.verify and findings:
                 contexts = {}
                 for path in sorted({f.path for f in findings}):
@@ -221,10 +248,11 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
                         if t is not None:
                             contexts[path] = t
                 try:
-                    findings = prompt.apply_verdicts(findings, s.ask(prompt.verify_prompt(findings, contexts)))
+                    verdicts = s.ask(prompt.verify_prompt(findings, contexts))
+                    findings = prompt.apply_verdicts(findings, verdicts, dropped)
                 except ValueError as e:
                     notes.append(f"the verify pass gave no usable answer ({e}), so findings are unverified")
-        findings = prompt.keep(findings, settings)
+        findings = prompt.keep(findings, settings, dropped)
         inline, other = place(findings, the_diff)
         conclusion = conclusion_for(findings, settings.fail_on)
         # The review can take minutes: if the pull request merged or closed meanwhile, inline threads would land on
@@ -235,19 +263,10 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
             if now.get("state") != "open":
                 closed = "merged" if now.get("merged") or now.get("merged_at") else "was closed"
         if findings and closed:
-            listed = "\n".join(f"- {f.severity} `{f.path}`:{f.line} {f.title}" for f in findings)
-            title = f"{len(findings)} finding{'s' if len(findings) != 1 else ''}, worst {findings[0].severity} " \
-                    f"(after the pull request {closed})"
             if settings.after_close == "comment":
-                gh.post_comment(number, review_text(summary, [], inline + other, head_sha, reviewer, model, notes,
-                                                    closed=closed))
-                return finish(conclusion, title, (summary + "\n\n" if summary else "") + listed)
-            # The check is the only place these findings appear, so it keeps each one's whole explanation.
-            full = "\n\n".join(f"**{f.severity}: {f.title}** (`{f.path}`" + (f" line {f.line}" if f.line else "") +
-                                 f")\n\n{f.body}" for f in findings)
-            return finish(conclusion, title, (summary + "\n\n" if summary else "") + full)
-        if findings:
-            body = review_text(summary, inline, other, head_sha, reviewer, model, notes)
+                gh.post_comment(number, review_text([], inline + other, head_sha, reviewer, model, notes, closed=closed))
+        elif findings:
+            body = review_text(inline, other, head_sha, reviewer, model, notes)
             comments = [{"path": f.path, "line": f.line, "side": "RIGHT", "body": comment_body(f, reviewer)} for f in inline]
             try:
                 gh.post_review(number, head_sha, body, comments)
@@ -255,13 +274,33 @@ def run(env: dict, gh: GitHub | None = None, session_factory=None) -> int:
                 if e.status != 422:
                     raise
                 # GitHub refused a comment's place: post them all in the body instead.
-                gh.post_review(number, head_sha, review_text(summary, [], inline + other, head_sha, reviewer, model, notes), [])
-            listed = "\n".join(f"- {f.severity} `{f.path}`:{f.line} {f.title}" for f in findings)
-            title = f"{len(findings)} finding{'s' if len(findings) != 1 else ''}" + (
-                f", worst {findings[0].severity}" if findings else "")
-            return finish(conclusion, title, (summary + "\n\n" if summary else "") + listed)
-        extra = ("\n\nNot reviewed: " + "; ".join(notes) + ".") if notes else ""
-        return finish(conclusion, "No problems found", (summary or "No findings at or above the repository's bar.") + extra)
+                gh.post_review(number, head_sha, review_text([], inline + other, head_sha, reviewer, model, notes), [])
+
+        # Only the final findings count. The first pass cannot know what verification and the thresholds will drop.
+        dropped.sort(key=lambda item: item[0].original_severity)  # P0 to P3, then unknown
+        drop_count = ""
+        if dropped:
+            worst = dropped[0][0].original_severity
+            drop_count = f"{len(dropped)} dropped"
+            if worst != "unknown":
+                drop_count += f", worst {worst}"
+        if findings:
+            title = f"{len(findings)} finding{'s' if len(findings) != 1 else ''}, worst {findings[0].severity}"
+            if closed:
+                title += f" (after the pull request {closed})"
+        else:
+            title = f"No findings kept ({drop_count})" if dropped else "No problems found"
+        summary = f"{len(findings)} kept. See Dropped findings below ({drop_count})." if dropped else title + "."
+        if notes:
+            summary += "\n\nNot reviewed: " + "; ".join(notes) + "."
+        if closed and settings.after_close == "check":
+            # The check is the only place these findings appear, so it keeps each one's whole explanation.
+            summary += "\n\n" + "\n\n".join(
+                f"**{f.severity}: {f.title}** (`{f.path}`" + (f" line {f.line}" if f.line else "") +
+                f")\n\n{f.body}" for f in findings)
+        elif findings:
+            summary += "\n\n" + "\n".join(f"- {f.severity} `{f.path}`:{f.line} {f.title}" for f in findings)
+        return finish(conclusion, title, summary, details=dropped_text(dropped))
     except agy.AgyError as e:
         titles = {
             "signed-out": "Antigravity is not signed in on the runner",
