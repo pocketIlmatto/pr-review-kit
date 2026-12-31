@@ -132,10 +132,13 @@ class GitHub:
             body["details_url"] = details_url
         return int(self.post(f"/repos/{self.repo}/check-runs", body)["id"])
 
-    def finish_check(self, check_id: int, conclusion: str, title: str, summary: str) -> None:
+    def finish_check(self, check_id: int, conclusion: str, title: str, summary: str, text: str = "") -> None:
+        output = {"title": title[:255], "summary": summary[:65000]}
+        if text:
+            output["text"] = text
         self.patch(
             f"/repos/{self.repo}/check-runs/{check_id}",
-            {"status": "completed", "conclusion": conclusion, "output": {"title": title[:255], "summary": summary[:65000]}},
+            {"status": "completed", "conclusion": conclusion, "output": output},
         )
 
     def post_comment(self, number: int, body: str) -> dict:

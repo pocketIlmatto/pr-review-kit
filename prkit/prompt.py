@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .settings import SEVERITIES, Settings, severity_rank
 
@@ -17,7 +17,6 @@ MAX_ONE_THREAD = 8_000
 FINDING_MARKER = "<!-- pr-review-kit finding -->"
 
 SCHEMA = """{
-  "summary": "one or two sentences on the change and your verdict",
   "findings": [
     {
       "path": "file path as in the diff",
@@ -46,6 +45,11 @@ class Finding:
     confidence: int
     title: str
     body: str
+    why: str = ""
+    original_severity: str = field(init=False)
+
+    def __post_init__(self):
+        self.original_severity = self.severity
 
 
 def _fence(label: str, text: str) -> str:
@@ -204,32 +208,37 @@ def clean_path(path: str) -> str:
     return p
 
 
-def parse_review(answer: str):
+def parse_review(answer: str, dropped: list):
     """(summary, findings) from the first pass's answer."""
     data = extract_json(answer)
     if not isinstance(data, dict):
         raise ValueError("the reviewer's answer was not a JSON object")
+    if not isinstance(data.get("findings"), list):
+        raise ValueError("the reviewer's answer had no findings list")
     summary = str(data.get("summary") or "").strip()
     findings = []
-    for item in data.get("findings") or []:
+    for item in data["findings"]:
         if not isinstance(item, dict):
+            dropped.append((Finding("?", 0, "unknown", 1, "Finding", ""), "Invalid finding format"))
             continue
         sev = str(item.get("severity", "")).upper().strip()
         path = item.get("path")
-        if sev not in SEVERITIES or not isinstance(path, str) or not path:
-            continue
-        findings.append(Finding(
-            path=clean_path(path),
+        f = Finding(
+            path=clean_path(path) if isinstance(path, str) and path else "?",
             line=_int(item.get("line"), 0, 10_000_000, 0),
-            severity=sev,
+            severity=sev if sev in SEVERITIES else "unknown",
             confidence=_int(item.get("confidence"), 1, 5, 3),
             title=str(item.get("title") or "").strip()[:200] or "Finding",
             body=str(item.get("body") or "").strip()[:8000],
-        ))
+        )
+        if sev not in SEVERITIES or not isinstance(path, str) or not path:
+            dropped.append((f, "Missing or invalid severity or path"))
+        else:
+            findings.append(f)
     return summary, findings
 
 
-def apply_verdicts(findings: list, answer: str) -> list:
+def apply_verdicts(findings: list, answer: str, dropped: list) -> list:
     """The findings the verifier kept, with its (never higher) severity and its confidence."""
     data = extract_json(answer)
     verdicts = data.get("verdicts") if isinstance(data, dict) else None
@@ -245,7 +254,10 @@ def apply_verdicts(findings: list, answer: str) -> list:
         if v is None:
             kept.append(f)  # no verdict: keep it as it was
             continue
+        f.why = str(v.get("why") or "").strip()
         if v.get("keep") is not True:
+            reason = "Verifier rejected it" if v.get("keep") is False else "Missing or invalid keep decision"
+            dropped.append((f, reason))
             continue
         sev = str(v.get("severity", f.severity)).upper()
         if sev in SEVERITIES and severity_rank(sev) > severity_rank(f.severity):
@@ -255,7 +267,17 @@ def apply_verdicts(findings: list, answer: str) -> list:
     return kept
 
 
-def keep(findings: list, settings: Settings) -> list:
+def keep(findings: list, settings: Settings, dropped: list, *, before_verify: bool = False) -> list:
+    """Preserve order before verification. Only the final pass filters confidence and sorts."""
     floor = severity_rank(settings.min_severity)
-    out = [f for f in findings if severity_rank(f.severity) <= floor and f.confidence >= settings.min_confidence]
+    out = []
+    for f in findings:
+        if severity_rank(f.severity) > floor:
+            dropped.append((f, f"{f.severity} is below min_severity {settings.min_severity}"))
+        elif not before_verify and f.confidence < settings.min_confidence:
+            dropped.append((f, f"confidence {f.confidence} is below min_confidence {settings.min_confidence}"))
+        else:
+            out.append(f)
+    if before_verify:
+        return out
     return sorted(out, key=lambda f: (severity_rank(f.severity), -f.confidence, f.path, f.line))

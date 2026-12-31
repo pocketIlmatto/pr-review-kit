@@ -64,9 +64,11 @@ never from the pull request, so a pull request can't loosen the review it gets.
 The file is simple YAML (keys, values, lists, `|` blocks). A mistake in it shows on the check, by name. The check
 always names the model that reviewed.
 
-A review with no findings at or above the bar posts only the check ("No problems found"), never a pull request
-review, so the pull request's reviews list only the runs that found something. Count clean passes on the
-`gemini-review` check.
+The check counts findings after verification and filtering. If none survive, the kit posts only the check.
+“No problems found” means the reviewer returned an empty list. “No findings kept” means it proposed findings
+but the kit dropped all of them. Open **Dropped findings** in the check or the workflow summary to see each
+original severity, location, title, and reason, including the verifier’s explanation when available. Dropped
+findings never open threads or count toward `fail_on`.
 
 ## The Mac, one time
 
